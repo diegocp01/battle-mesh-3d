@@ -1,0 +1,31 @@
+// Every sound is synthesised: noise bursts, resonators and oscillators. Nothing is loaded.
+import { EV, T, PK } from './shared/units.js';
+export class Audio {
+  constructor() { this.on = true; this.ctx = null; this.last = {}; this.cam = { x: 0, y: 50, z: 0 }; this.right = { x: 1, z: 0 }; this.crowd = 0; }
+  start() {
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    const C = this.ctx = new (window.AudioContext || window.webkitAudioContext)(), n = C.sampleRate * 2; this.noise = C.createBuffer(1, n, C.sampleRate); const d = this.noise.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    this.out = C.createGain(); this.out.gain.value = this.on ? 0.5 : 0; const cmp = C.createDynamicsCompressor(); this.out.connect(cmp).connect(C.destination);
+    const loop = (type, f, q) => { const s = C.createBufferSource(); s.buffer = this.noise; s.loop = true; s.playbackRate.value = 0.5 + Math.random() * 0.3; const b = C.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; const g = C.createGain(); g.gain.value = 0; s.connect(b).connect(g).connect(this.out); s.start(); return { g, b }; };
+    this.wind = loop('lowpass', 420, 0.3); this.roar = loop('bandpass', 520, 0.8); this.clash = loop('bandpass', 2900, 3);
+  }
+  toggle() { this.on = !this.on; if (this.on) this.start(); if (this.out) this.out.gain.setTargetAtTime(this.on ? 0.5 : 0, this.ctx.currentTime, 0.05); return this.on; }
+  at(x, y, z, ref) { const dx = x - this.cam.x, dy = y - this.cam.y, dz = z - this.cam.z, d = Math.hypot(dx, dy, dz); return { g: ref / (ref + d), p: Math.max(-0.9, Math.min(0.9, (dx * this.right.x + dz * this.right.z) / (d + 5))) }; }
+  burst(P, { f = 800, f2 = f, q = 1, t = 0.12, v = 0.3, type = 'bandpass', delay = 0 }) { const C = this.ctx, now = C.currentTime + delay, s = C.createBufferSource(), b = C.createBiquadFilter(), g = C.createGain(), pan = C.createStereoPanner(); s.buffer = this.noise; b.type = type; b.Q.value = q; b.frequency.setValueAtTime(f, now); b.frequency.exponentialRampToValueAtTime(Math.max(30, f2), now + t); g.gain.setValueAtTime(v * P.g, now); g.gain.exponentialRampToValueAtTime(0.0001, now + t); pan.pan.value = P.p; s.connect(b).connect(g).connect(pan).connect(this.out); s.start(now, Math.random() * 1.5, t + 0.05); }
+  tone(P, { f = 200, f2 = 100, t = 0.4, v = 0.2, type = 'sawtooth', cut = 900 }) { const C = this.ctx, now = C.currentTime, o = C.createOscillator(), b = C.createBiquadFilter(), g = C.createGain(), pan = C.createStereoPanner(); o.type = type; o.frequency.setValueAtTime(f, now); o.frequency.exponentialRampToValueAtTime(f2, now + t); b.type = 'lowpass'; b.frequency.value = cut; g.gain.setValueAtTime(0.0001, now); g.gain.linearRampToValueAtTime(v * P.g, now + 0.04); g.gain.exponentialRampToValueAtTime(0.0001, now + t); pan.pan.value = P.p; o.connect(b).connect(g).connect(pan).connect(this.out); o.start(now); o.stop(now + t + 0.05); }
+  gate(k, ms) { const n = performance.now(); if (n - (this.last[k] || 0) < ms) return false; this.last[k] = n; return true; }
+  event(t, E, o) {
+    if (!this.ctx || !this.on) return; const x = E[o + 1], y = E[o + 2], z = E[o + 3], a = E[o + 4], r = Math.random();
+    if (t === EV.HIT && E[o + 7] === 1) { if (this.gate('hit', 45)) { const P = this.at(x, y, z, 16); this.burst(P, { f: 2300 + r * 2600, q: 9, t: 0.09 + r * 0.12, v: 0.55 }); } }
+    else if (t === EV.HIT) { if (this.gate('thud', 60)) this.burst(this.at(x, y, z, 14), { f: 260 + r * 200, f2: 90, q: 1, t: 0.09, v: 0.6 }); }
+    else if (t === EV.SHOOT) { if (a <= PK.PILUM) { if (this.gate('arrow', 35)) this.burst(this.at(x, y, z, 18), { f: 1300 + r * 700, f2: 3400, q: 2.5, t: 0.14, v: 0.22 }); } else if (a === PK.FIREBALL) this.burst(this.at(x, y, z, 30), { f: 300, f2: 1200, q: 0.8, t: 0.4, v: 0.4 }); else if (a === PK.METEOR) this.burst(this.at(x, 10, z, 120), { f: 200, f2: 1500, q: 0.6, t: 1.5, v: 0.7 }); }
+    else if (t === EV.BLAST && E[o + 5] !== 4) { if (this.gate('blast' + (E[o + 5] | 0), 60)) { const P = this.at(x, y, z, 26 + a * 6), k = E[o + 5] === 3 ? 2.6 : 1; this.burst(P, { f: 900, f2: 50, q: 0.4, t: 0.55 * k, v: 1.1, type: 'lowpass' }); this.tone(P, { f: 95, f2: 28, t: 0.5 * k, v: 0.8, type: 'sine' }); } }
+    else if (t === EV.BOLT) { if (this.gate('bolt', 80)) { const P = this.at(E[o + 4], y, E[o + 6], E[o + 7] ? 130 : 24); this.burst(P, { f: 5200, f2: 700, q: 0.7, t: E[o + 7] ? 0.9 : 0.2, v: 0.6 }); if (E[o + 7]) this.burst(P, { f: 500, f2: 45, q: 0.3, t: 2.2, v: 1, type: 'lowpass', delay: 0.06 }); } }
+    else if (t === EV.FIRE) { if (this.gate('fire', 130)) this.burst(this.at(x, y, z, 34), { f: 420 + r * 200, f2: 240, q: 0.5, t: 0.42, v: 0.75 }); }
+    else if (t === EV.ROAR || (t === EV.DEATH && (a === T.DRAGON || a === T.ELEPHANT || a === T.GIANT))) { const P = this.at(x, y, z, 55); if (a === T.ELEPHANT) { if (this.gate('trumpet', 500)) this.tone(P, { f: 420, f2: 720, t: 0.9, v: 0.4, cut: 2200 }); } else if (a === T.GORILLA) { if (this.gate('chest', 220)) for (let i = 0; i < 6; i++) this.burst(P, { f: 230, f2: 110, q: 3, t: 0.09, v: 0.5, delay: i * 0.11 }); } else if (this.gate('roar', 400)) { this.tone(P, { f: a === T.DRAGON ? 150 : 95, f2: 42, t: 1.5, v: 0.7, cut: 700 }); this.burst(P, { f: 700, f2: 160, q: 0.8, t: 1.4, v: 0.6 }); } }
+    else if (t === EV.SPLASH) { if (this.gate('splash', 90)) this.burst(this.at(x, 0, z, 10), { f: 1100, f2: 400, q: 0.8, t: 0.2, v: 0.25 }); }
+    else if (t === EV.BLINK) this.tone(this.at(x, y, z, 24), { f: 500, f2: 1700, t: 0.25, v: 0.2, type: 'sine', cut: 4000 });
+  }
+  horn() { if (!this.ctx || !this.on) return; for (const [f, d] of [[146.8, 0], [220, 0.02], [293.7, 0.55]]) setTimeout(() => this.tone({ g: 1, p: 0 }, { f, f2: f * 0.997, t: 1.5, v: 0.17, cut: 1100 }), d * 1000); }
+  update(cam, rig, heat, paused) { this.cam = cam.position; this.right.x = Math.cos(rig.now.yaw); this.right.z = -Math.sin(rig.now.yaw); if (!this.ctx) return; const n = this.ctx.currentTime, near = 40 / (40 + rig.now.dist), h = paused ? 0 : Math.min(1, heat / 90); this.wind.g.gain.setTargetAtTime(0.035 + 0.09 * (1 - near), n, 0.4); this.roar.g.gain.setTargetAtTime(h * 0.34 * (0.25 + near), n, 0.25); this.clash.g.gain.setTargetAtTime(h * h * 0.09 * near, n, 0.25); }
+}

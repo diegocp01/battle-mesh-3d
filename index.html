@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Battle Mesh</title>
+<meta name="claude:search" content="Battle Mesh is a 3D battle sandbox game. Paint armies of legionaries, archers, cavalry, elephants, ants, spiders, wolves, gorillas, giants, zombies, dragons and wizards onto a living landscape, press Fight and watch thousands of them clash. Orbit from grass level to the clouds, sculpt terrain, pour lava and drop meteors mid-battle. Similar to Battle Draw or an army battle simulator.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M6 4h20v15c0 5-5 8-10 10C11 27 6 24 6 19z' fill='%23b8372b'/%3E%3Cpath d='M16 6v20M8 14h16' stroke='%23f0c566' stroke-width='2.4'/%3E%3C/svg%3E">
+</head>
+<body>
+<div id="view"></div>
+<div id="ui">
+  <header>
+    <div id="brand"><h1>Battle Mesh</h1><button id="menuBtn" aria-expanded="false" aria-controls="menu">Battles</button></div>
+    <div id="score" aria-live="off"></div>
+    <nav id="tools" aria-label="View options"></nav>
+  </header>
+  <div id="menu" hidden></div>
+  <div id="help" hidden></div>
+  <div id="banner" aria-live="polite"></div>
+  <div id="hint"></div>
+  <footer>
+    <div id="palette"></div>
+    <div id="transport"></div>
+  </footer>
+</div>
+<div id="boot"><h1>Battle Mesh</h1><p id="bootmsg">Raising the hills</p></div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
