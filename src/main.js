@@ -24,17 +24,17 @@ const QUALITY = [{ name: 'Low', dpr: 0.8, shadow: 1024, grass: 0.22, tree: 34, b
 async function boot() {
   const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: params.has('webgl'), powerPreference: 'high-performance' });
   await renderer.init(); $('#view').append(renderer.domElement); const backend = renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2';
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.toneMapping = THREE.AgXToneMapping; renderer.domElement.tabIndex = 0; renderer.domElement.setAttribute('aria-label', 'Battlefield');
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.domElement.tabIndex = 0; renderer.domElement.setAttribute('aria-label', 'Battlefield');
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, 0.3, 5000), seed = +(params.get('seed') || 7);
   await say('Raising the hills'); const world = new World(seed), noise = noiseTexture(), sky = new Sky(scene, renderer, noise), terrain = new Terrain(scene, world, noise, sky);
   await say('Planting the forests'); const props = new Props(scene, world, noise, sky, terrain.time);
   await say('Mustering the armies'); const crowd = new Crowd(scene), fx = new Fx(scene, noise, sky, world), battle = new Battle(world, crowd, fx, terrain, props, seed), rig = new Rig(camera, world), audio = new Audio();
 
   // ---- post processing ----
-  const pipe = new THREE.RenderPipeline(renderer), scenePass = pass(scene, camera), focus = uniform(100), range = uniform(60), lens = { on: false }, bk = uniform(2.2);
+  const pipe = new THREE.RenderPipeline(renderer), scenePass = pass(scene, camera), focus = uniform(100), range = uniform(60), lens = { on: false }, bk = uniform(2);
   const compose = () => {
-    const c = scenePass.getTextureNode('output'); let o = c; if (lens.on) o = dof(c, scenePass.getViewZNode(), focus, range, bk); let r = o.rgb; if (q.bloom) r = r.add(bloom(c, 0.3, 0.5, 1.0).rgb);
-    const lum = dot(r, vec3(0.2126, 0.7152, 0.0722)); r = max(mix(vec3(lum), r, lens.on ? 1.42 : 1.3), 0); r = pow(r.div(0.2), vec3(1.3)).mul(0.22); // AgX is gentle, give some colour back
+    const c = scenePass.getTextureNode('output'); let o = c; if (lens.on) { const off = scenePass.getViewZNode().negate().sub(focus), dead = focus.mul(0.16); o = dof(c, focus.add(off.sign().mul(max(off.abs().sub(dead), 0))).negate(), focus, range, bk); } let r = o.rgb; if (q.bloom) r = r.add(bloom(c, 0.3, 0.5, 1.0).rgb);
+    const lum = dot(r, vec3(0.2126, 0.7152, 0.0722)); r = max(mix(vec3(lum), r, lens.on ? 1.18 : 1.06), 0); r = pow(r.div(0.2), vec3(1.04)).mul(0.2); // AgX is gentle, give some colour back
     const v = uv().sub(0.5).length(); r = r.mul(smoothstep(0.95, 0.35, v).mul(0.3).add(0.7)); pipe.outputNode = vec4(saturate(r.div(60)).mul(60), float(1)); pipe.needsUpdate = true;
   };
   let q = QUALITY[2], auto = true, level = 2;
@@ -117,17 +117,17 @@ async function boot() {
     if (battle.follow > 0) { const u = battle.focusUnit; if (u) { rig.lock = true; rig.goal.x = u.x; rig.goal.z = u.z; rig.lift = Math.max(0.6, u.y - world.h(u.x, u.z) + UNITS[u.t].h * 0.72); if (!down) { let d = u.yaw + Math.PI - rig.goal.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); rig.goal.yaw += d * Math.min(1, dt * 0.9); } } else if (battle.cur && frames % 30 === 0) { const id = battle.pick(rig.now.x, rig.now.z, 60); if (id >= 0) battle.follow = id; else ui.toggle('follow', false); } }
     if (S.director) { S.dirT -= dt; rig.goal.yaw += dt * 0.085; if (S.dirT <= 0) { const h = battle.hotspot(); if (h) { rig.soft = 1.3; const wide = Math.random() < 0.3; rig.set({ x: h.x, z: h.z, dist: wide ? 85 + Math.random() * 50 : 17 + Math.random() * 24, pitch: wide ? 0.36 + Math.random() * 0.2 : 0.11 + Math.random() * 0.16, yaw: rig.goal.yaw + (Math.random() - 0.5) * 1.4 }); S.dirT = 6.5 + Math.random() * 4; } else S.dirT = 0.5; } }
     rig.update(dt); const d = rig.now.dist;
-    const ph = rig.now.pitch, R = Math.round(clamp(d * (1.05 + (1 - Math.sin(ph)) * 0.55), 22, 270) / 8) * 8, fw = R * 0.28 * Math.cos(ph); sky.update(dt, t, (rig.tmp ||= new THREE.Vector3()).set(rig.now.x - Math.sin(rig.now.yaw) * fw, rig.now.y, rig.now.z - Math.cos(rig.now.yaw) * fw), R); sky.mesh.position.copy(camera.position); renderer.toneMappingExposure = sky.exposure * 1.25;
+    const ph = rig.now.pitch, R = Math.round(clamp(d * (1.05 + (1 - Math.sin(ph)) * 0.55), 22, 270) / 8) * 8, fw = R * 0.28 * Math.cos(ph); sky.update(dt, t, (rig.tmp ||= new THREE.Vector3()).set(rig.now.x - Math.sin(rig.now.yaw) * fw, rig.now.y, rig.now.z - Math.cos(rig.now.yaw) * fw), R); sky.mesh.position.copy(camera.position); renderer.toneMappingExposure = sky.exposure * 0.98;
     terrain.update(t, camera, rig.target, q); props.update(camera, dt, q); battle.draw(camera, dt);
     maskT += dt; if (fx.maskDirty && maskT > 0.18) { maskT = 0; fx.maskDirty = false; terrain.maskChanged(); }
     let hv = hover; if (hover && hover.sx !== undefined) hv = ground(hover.sx, hover.sy); const show = hv && S.tool !== 'hand' && (!down || down.m === 'tool'); terrain.brush.value.set(hv?.x || 0, hv?.z || 0, S.tool === 'land' && S.edit === 'meteor' ? 12 : S.tool === 'land' && S.edit === 'bolt' ? 4 : S.r, show ? 1 : 0); terrain.brushCol.value.set(S.tool === 'unit' ? TEAMS[S.team].color : S.tool === 'erase' ? '#ff5a48' : '#fff3d6');
-    focus.value = camera.position.distanceTo(rig.target); range.value = focus.value * 0.42 + 2;
+    focus.value = camera.position.distanceTo(rig.target); range.value = focus.value * 0.55 + 2;
     uiT += dt; if (uiT > 0.12) { uiT = 0; ui.tick(); const c = battle.stats.count, liv = [0, 1, 2, 3].filter((i) => c[i] > 0); if (A.live && battle.fighting && !A.won && liv.length <= 1) { armT += 0.12; if (armT > 1.1) { A.won = true; armT = 0; const w = liv[0]; ui.banner(w === undefined ? 'Nobody is left' : (battle.stats.undead[w] > c[w] * 0.5 ? 'The undead inherit the valley' : TEAMS[w].name + ' holds the field'), w === undefined ? '' : `${c[w].toLocaleString()} still standing after ${Math.round((performance.now() - A.start) / 1000)} seconds`); if (S.speed < 1) A.speed(1); } } else { armT = 0; if (A.won && liv.length > 1) { A.won = false; ui.banner(''); } } }
     let heat = 0; for (let i = 0; i < 1024; i += 1) heat += battle.heat[i]; audio.update(camera, rig, heat, battle.paused || !battle.fighting);
     cpu += (performance.now() - now - cpu) * 0.05; pipe.render();
   };
   window.BM = { S, A, battle, rig, sky, world, crowd, renderer, ui, terrain, props, fx, get cpu() { return cpu; }, get ema() { return ema; }, backend, get level() { return level; }, frame, frames: () => frames, ground };
-  await say('Lighting the sky'); renderer.setAnimationLoop(frame); const wait = () => (frames > 4 && battle.cur ? ($('#boot').classList.add('gone'), setTimeout(() => $('#boot')?.remove(), 1300), window.READY = true) : setTimeout(wait, 50)); wait();
+  await say('Lighting the sky'); renderer.setAnimationLoop(frame); const wait = () => (frames > 4 && battle.cur ? ($('#boot').classList.add('gone'), setTimeout(() => $('#boot')?.remove(), 1300), ui.hint('Two armies are waiting at the river. Press Fight, or drag on the ground to add more.', 12), window.READY = true) : setTimeout(wait, 50)); wait();
 }
 
 async function makePortraits(renderer, crowd, scene) {

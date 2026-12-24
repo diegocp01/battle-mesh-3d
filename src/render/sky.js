@@ -15,9 +15,9 @@ export function noiseTexture(size = 256) {
 
 const c = (h) => new THREE.Color(h);
 export const TIMES = {
-  Dawn: { az: 1.15, el: 0.2, sun: c('#ffc091'), si: 3.5, zen: c('#4f7fb5'), hor: c('#f3c6a0'), fog: c('#d9bfae'), hemi: 0.95, gnd: c('#6d6350'), night: 0, exp: 1.02, fd: 0.00085 },
+  Dawn: { az: 1.15, el: 0.2, sun: c('#ffc091'), si: 3.5, zen: c('#4f7fb5'), hor: c('#f3c6a0'), fog: c('#d9bfae'), hemi: 0.95, gnd: c('#6d6350'), night: 0, exp: 1.22, fd: 0.0005 },
   Noon: { az: 0.72, el: 0.88, sun: c('#fff2dc'), si: 5.2, zen: c('#2f6fc0'), hor: c('#b9d5ea'), fog: c('#b4cde0'), hemi: 0.62, gnd: c('#75704f'), night: 0, exp: 0.82, fd: 0.00027 },
-  Dusk: { az: -2.2, el: 0.115, sun: c('#ff9a5c'), si: 3.8, zen: c('#3d5596'), hor: c('#eda277'), fog: c('#a08c98'), hemi: 1.5, gnd: c('#6a5a5a'), night: 0.12, exp: 1.2, fd: 0.0009 },
+  Dusk: { az: -2.2, el: 0.115, sun: c('#ff9a5c'), si: 3.8, zen: c('#3d5596'), hor: c('#eda277'), fog: c('#a08c98'), hemi: 1.5, gnd: c('#6a5a5a'), night: 0.12, exp: 1.38, fd: 0.00065 },
   Night: { az: 0.6, el: 0.62, sun: c('#9db9ff'), si: 1.15, zen: c('#070d22'), hor: c('#1b2b4c'), fog: c('#17233d'), hemi: 1.0, gnd: c('#1c2230'), night: 1, exp: 1.65, fd: 0.0008 },
 };
 

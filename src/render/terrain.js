@@ -39,13 +39,13 @@ export class Terrain {
     const scorch = smoothstep(0.1, 0.75, m.r.mul(inside).add(n2.r.sub(0.5).mul(0.3).mul(m.r))); col = mix(col, vec3(0.018, 0.015, 0.013).mul(n3.r.add(0.6)), scorch.mul(0.93));
     // lava: dark crust split by moving molten seams
     const lm = smoothstep(0.24, 0.42, m.b.mul(inside).add(n1.r.sub(0.5).mul(0.16))), fl = vec2(this.time.mul(0.012), this.time.mul(0.007));
-    const crack = nz(xz.add(n1.ba.mul(5)), 0.055).r.add(texture(noise, xz.mul(0.13).add(fl)).r.sub(0.5).mul(0.55)), seam = smoothstep(0.13, 0.0, crack.sub(0.5).abs()), glow = seam.add(smoothstep(0.52, 0.8, crack).mul(0.5));
+    const crack = nz(xz.add(n1.ba.mul(3)), 0.021).r.mul(0.75).add(texture(noise, xz.mul(0.062).add(fl)).r.mul(0.25)), seam = smoothstep(0.035, 0.004, crack.sub(0.5).abs()), glow = seam.add(smoothstep(0.09, 0.0, crack.sub(0.5).abs()).mul(0.4));
     col = mix(col, vec3(0.028, 0.02, 0.018), lm);
     const embers = scorch.mul(smoothstep(0.62, 0.7, n3.g)).mul(sin(this.time.mul(2).add(n2.r.mul(30))).mul(0.5).add(0.5)).mul(smoothstep(0.75, 1, m.r)).mul(0.4);
     // brush ring and grid lines, drawn on the ground so they hug every hill
     const bd = xz.distance(this.brush.xy), br = this.brush.z, ringW = max(br.mul(0.02), 0.09), ring = smoothstep(ringW, 0, bd.sub(br).abs()).add(smoothstep(br, 0, bd).mul(0.1).mul(smoothstep(br.add(0.01), br, bd))).mul(this.brush.w);
     mat.colorNode = mix(col, this.brushCol, ring.saturate().mul(0.6));
-    mat.emissiveNode = mix(vec3(2.6, 0.32, 0.02), vec3(5, 1.9, 0.25), seam).mul(glow).mul(lm).add(vec3(1.6, 0.3, 0.04).mul(embers)).add(this.brushCol.mul(ring).mul(0.35));
+    mat.emissiveNode = mix(vec3(1.2, 0.1, 0.0), vec3(3.8, 1.1, 0.07), seam).mul(glow).mul(lm).add(vec3(1.6, 0.3, 0.04).mul(embers)).add(this.brushCol.mul(ring).mul(0.35));
     mat.roughnessNode = mix(mix(float(0.96), 0.4, wet), 0.72, snowM); mat.metalnessNode = float(0);
     const bump = n2.ba.sub(0.5).mul(0.85).add(n3.ba.sub(0.5).mul(0.6)).mul(mix(float(0.55), 1.5, max(rockA, trample.mul(0.5)))).mul(smoothstep(170, 30, P.distance(cameraPosition)));
     mat.normalNode = transformNormalToView(normalize(vec3(normalGeometry.x.sub(bump.x), normalGeometry.y, normalGeometry.z.sub(bump.y))));

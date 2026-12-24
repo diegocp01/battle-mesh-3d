@@ -67,14 +67,14 @@ export class Crowd {
     const lum = dot(vc.rgb, vec3(0.3, 0.6, 0.1));
     let base = mix(vc.rgb, team.mul(lum.mul(1.25)), vc.a);
     base = base.mul(seed.mul(0.32).add(0.84));                                                    // every body slightly different
-    base = mix(base, mix(team, base, 0.45), far.mul(0.55));                                          // factions stay readable from the air
+    base = mix(base, mix(team, base, 0.45), far.mul(0.4));                                          // factions stay readable from the air
     const g = dot(base, vec3(0.34, 0.5, 0.16)); base = mix(base, vec3(0.42, 0.62, 0.3).mul(g.mul(1.25).add(0.02)), S.x.mul(0.62).mul(vc.a.mul(0.7).oneMinus()));
     const sx9 = seed.mul(40), blot = smoothstep(0.22, 0.42, sin(local.x.mul(15).add(sin(local.z.mul(9).add(sx9)).mul(1.9))).mul(sin(local.y.mul(12).add(sin(local.x.mul(11)).mul(1.8)).add(sx9.mul(0.4)))).mul(sin(local.z.mul(13).add(sin(local.y.mul(8).add(sx9)).mul(1.7)))));
     base = mix(base, vec3(0.16, 0.015, 0.012), blot.mul(saturate(S.w)).mul(vc.a.mul(-0.45).add(0.85)));                  // wounds
     base = mix(base, vec3(0.012, 0.011, 0.01), saturate(S.y).mul(0.82));                            // char
     mat.colorNode = base; mat.roughnessNode = surf.y; mat.metalnessNode = surf.z;
     const fres = pow(saturate(dot(normalView, positionViewDirection)).oneMinus(), 3);
-    mat.emissiveNode = base.mul(fres).mul(this.rim).add(vc.rgb.mul(surf.w)).add(vec3(1, 0.5, 0.36).mul(S.z.mul(0.13))).add(vec3(0.35, 0.5, 0.06).mul(S.x.mul(fres).mul(0.06))).add(team.mul(far).mul(0.07));
+    mat.emissiveNode = base.mul(fres).mul(this.rim).add(vc.rgb.mul(surf.w)).add(vec3(1, 0.5, 0.36).mul(S.z.mul(0.13))).add(vec3(0.35, 0.5, 0.06).mul(S.x.mul(fres).mul(0.06))).add(team.mul(far).mul(0.03));
     void fract; void color; void float;
     return mat;
   }

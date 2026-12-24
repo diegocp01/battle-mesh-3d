@@ -1,7 +1,7 @@
 import { T } from './shared/units.js';
 // [type, faction, x, metres from the river (+ south, - north), brush radius, spacing multiplier]
 export const SCENARIOS = [
-  { name: 'The river crossing', text: 'Legions, archers and horse meet war elephants at the old bridge.', time: 'Dawn', cam: { x: 0, z: 14, yaw: 0.72, pitch: 0.3, dist: 122 },
+  { name: 'The river crossing', text: 'Legions, archers and horse meet war elephants at the old bridge.', time: 'Dawn', cam: { x: 0, z: 10, yaw: 0.72, pitch: 0.265, dist: 108 },
     army: [[T.LEGION, 0, -24, 34, 9, 1], [T.LEGION, 0, 0, 36, 9, 1], [T.LEGION, 0, 24, 34, 9, 1], [T.ARCHER, 0, -13, 55, 9, 1], [T.ARCHER, 0, 14, 55, 9, 1], [T.CAVALRY, 0, -54, 42, 12, 1], [T.CAVALRY, 0, 54, 42, 12, 1], [T.WIZARD, 0, 0, 68, 4, 1.4], [T.ELEPHANT, 2, -20, -42, 11, 1.1], [T.ELEPHANT, 2, 22, -42, 11, 1.1], [T.WOLF, 2, -58, -38, 12, 1], [T.GORILLA, 2, 0, -38, 9, 1], [T.ARCHER, 2, -22, -64, 10, 1], [T.ARCHER, 2, 24, -64, 10, 1], [T.CAVALRY, 2, 60, -42, 12, 1]] },
   { name: 'Ants against giants', text: 'Nearly three thousand ants, a handful of giants, no diplomacy.', time: 'Noon', cam: { x: 0, z: -52, yaw: 2.5, pitch: 0.24, dist: 76 },
     army: [[T.GIANT, 1, 0, -40, 12.5, 1], [T.ELEPHANT, 1, 34, -40, 7, 1], [T.ANT, 0, -42, -88, 13, 1], [T.ANT, 0, 0, -96, 13, 1], [T.ANT, 0, 42, -88, 13, 1]] },
@@ -11,6 +11,6 @@ export const SCENARIOS = [
     army: [...[-64, -46, -28, -10, 8, 26, 44, 62, 80].map((x, i) => [T.DRAGON, 0, x, i % 2 ? -74 : -92, 5, 1]), [T.LEGION, 1, -28, 46, 9, 1], [T.LEGION, 1, 4, 46, 9, 1], [T.ARCHER, 1, -30, 74, 10, 1], [T.LEGION, 1, 36, 52, 9, 1], [T.WIZARD, 1, 4, 76, 4, 1.4], [T.ARCHER, 1, 14, 84, 7, 1]] },
   { name: 'Four corners', text: 'Every kind of creature, four factions, one valley.', time: 'Noon', cam: { x: 0, z: 0, yaw: 0.4, pitch: 0.55, dist: 215 },
     army: [[T.LEGION, 0, -76, 62, 12, 1], [T.CAVALRY, 0, -104, 50, 10, 1], [T.ARCHER, 0, -76, 88, 10, 1], [T.GIANT, 0, -56, 92, 4, 1], [T.ANT, 1, 82, 66, 15, 1], [T.SPIDER, 1, 60, 52, 12, 1], [T.DRAGON, 1, 98, 92, 4, 1], [T.WOLF, 2, -80, -58, 13, 1], [T.GORILLA, 2, -58, -68, 10, 1], [T.ELEPHANT, 2, -92, -84, 10, 1], [T.ZOMBIE, 3, 74, -58, 13, 1], [T.WIZARD, 3, 78, -88, 7, 1], [T.ARCHER, 3, 58, -76, 9, 1]] },
-  { name: 'Six thousand', text: 'A stress test with banners. Give your graphics card a drum roll.', time: 'Dawn', cam: { x: 0, z: 0, yaw: 0.9, pitch: 0.4, dist: 235 },
-    army: [...[-96, -58, -20, 20, 58, 96].flatMap((x) => [[T.LEGION, 0, x, 48, 15, 1], [T.ARCHER, 0, x, 82, 15, 1]]), ...[-96, -58, -20, 20, 58, 96].flatMap((x, i) => [[i % 2 ? T.LEGION : T.ZOMBIE, 1, x, -48, 15, 1], [i % 2 ? T.ANT : T.WOLF, 1, x, -84, 15, 1.1]])] },
+  { name: 'Seven thousand', text: 'A stress test with banners. Give your graphics card a drum roll.', time: 'Dawn', cam: { x: 0, z: 0, yaw: 0.9, pitch: 0.4, dist: 235 },
+    army: [...[-96, -58, -20, 20, 58, 96].flatMap((x) => [[T.LEGION, 0, x, 48, 11, 1], [T.ARCHER, 0, x, 78, 11, 1]]), ...[-96, -58, -20, 20, 58, 96].flatMap((x, i) => [[i % 2 ? T.LEGION : T.ZOMBIE, 1, x, -48, 11, 1], [i % 2 ? T.ANT : T.WOLF, 1, x, -78, 11, 1.1]])] },
 ];
