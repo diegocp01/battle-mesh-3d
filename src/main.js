@@ -42,7 +42,8 @@ async function boot() {
   const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.fov = innerWidth < innerHeight ? 60 : 46; camera.updateProjectionMatrix(); }; addEventListener('resize', resize);
   applyQuality(params.has('q') ? +params.get('q') : 2, params.has('q')); resize();
 
-  // ---- portraits, rendered from the real models ----
+  // ---- portraits, rendered from the real models with full PBR IBL ----
+  sky.update(0, 0, new THREE.Vector3(), 60); crowd.sun.value.copy(sky.u.dir.value); crowd.sunCol.value.copy(sky.u.sun.value);
   await say('Painting portraits'); const portraits = await makePortraits(renderer, crowd, scene).catch((e) => { console.warn('portraits', e); return []; });
 
   // ---- tools ----
@@ -118,6 +119,7 @@ async function boot() {
     if (S.director) { S.dirT -= dt; rig.goal.yaw += dt * 0.085; if (S.dirT <= 0) { const h = battle.hotspot(); if (h) { rig.soft = 1.3; const wide = Math.random() < 0.3; rig.set({ x: h.x, z: h.z, dist: wide ? 85 + Math.random() * 50 : 17 + Math.random() * 24, pitch: wide ? 0.36 + Math.random() * 0.2 : 0.11 + Math.random() * 0.16, yaw: rig.goal.yaw + (Math.random() - 0.5) * 1.4 }); S.dirT = 6.5 + Math.random() * 4; } else S.dirT = 0.5; } }
     rig.update(dt); const d = rig.now.dist;
     const ph = rig.now.pitch, R = Math.round(clamp(d * (1.05 + (1 - Math.sin(ph)) * 0.55), 22, 270) / 8) * 8, fw = R * 0.28 * Math.cos(ph); sky.update(dt, t, (rig.tmp ||= new THREE.Vector3()).set(rig.now.x - Math.sin(rig.now.yaw) * fw, rig.now.y, rig.now.z - Math.cos(rig.now.yaw) * fw), R); sky.mesh.position.copy(camera.position); renderer.toneMappingExposure = sky.exposure * 0.98;
+    crowd.sun.value.copy(sky.u.dir.value); crowd.sunCol.value.copy(sky.u.sun.value);
     terrain.update(t, camera, rig.target, q); props.update(camera, dt, q); battle.draw(camera, dt);
     maskT += dt; if (fx.maskDirty && maskT > 0.18) { maskT = 0; fx.maskDirty = false; terrain.maskChanged(); }
     let hv = hover; if (hover && hover.sx !== undefined) hv = ground(hover.sx, hover.sy); const show = hv && S.tool !== 'hand' && (!down || down.m === 'tool'); terrain.brush.value.set(hv?.x || 0, hv?.z || 0, S.tool === 'land' && S.edit === 'meteor' ? 12 : S.tool === 'land' && S.edit === 'bolt' ? 4 : S.r, show ? 1 : 0); terrain.brushCol.value.set(S.tool === 'unit' ? TEAMS[S.team].color : S.tool === 'erase' ? '#ff5a48' : '#fff3d6');
@@ -131,7 +133,7 @@ async function boot() {
 }
 
 async function makePortraits(renderer, crowd, scene) {
-  const N = 256, rt = new THREE.RenderTarget(N, N, { samples: 4, type: THREE.UnsignedByteType, colorSpace: THREE.NoColorSpace }), s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(24, 1, 0.1, 100), out = []; s.add(new THREE.HemisphereLight('#dfeaff', '#8d7f66', 1.7)); const L = new THREE.DirectionalLight('#fff1dc', 2.7); L.position.set(3, 5, 5); s.add(L); const L2 = new THREE.DirectionalLight('#bcd4ff', 1.6); L2.position.set(-4, 3, -4); s.add(L2); s.add(crowd.group);
+  const N = 256, rt = new THREE.RenderTarget(N, N, { samples: 4, type: THREE.UnsignedByteType, colorSpace: THREE.NoColorSpace }), s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(24, 1, 0.1, 100), out = []; s.environment = scene.environment; s.environmentIntensity = 0.85; s.add(new THREE.HemisphereLight('#dfeaff', '#8d7f66', 1.55)); const L = new THREE.DirectionalLight('#fff1dc', 2.9); L.position.set(3, 5, 5); s.add(L); const L2 = new THREE.DirectionalLight('#bcd4ff', 1.65); L2.position.set(-4, 3, -4); s.add(L2); s.add(crowd.group);
   const bias = crowd.lodBias, tm = renderer.toneMapping, ca = new THREE.Color(); crowd.lodBias = 1e-4; renderer.toneMapping = THREE.NoToneMapping; renderer.getClearColor(ca); const al = renderer.getClearAlpha(); renderer.setClearColor('#000', 0);
   const view = { 0: [0, 0.95, 2.25, 0.5], 1: [4, 0.95, 2.3, 0.9], 2: [0, 1.35, 3.9, 1.0], 3: [0, 2.5, 7.6, 0.8], 4: [1, 0.22, 1.15, 0.9], 5: [0, 0.5, 2.9, 0.55], 6: [0, 0.62, 1.9, 1.0], 7: [0, 0.88, 2.5, 0.7], 8: [0, 4.7, 11, 0.5], 9: [1, 0.95, 2.3, 0.75], 10: [10, 3.0, 17, 0.62], 11: [0, 1.05, 2.7, 0.5] };
   for (let t = 0; t < 12; t++) { const [clip, h, size, yaw] = view[t], d = size / 2 / Math.tan(12 * Math.PI / 180); cam.position.set(0, h + d * 0.14, d); cam.lookAt(0, h, 0); cam.updateMatrixWorld(); crowd.begin(cam); crowd.add(t, 0, 0, 0, yaw, rowOf(t, clip) + (t === 1 ? 11 : t === 10 ? 3.6 : 3), 0, 1, 1, 0, 0, 0, 0.6, 0, 0, 0, 0); crowd.end(); renderer.setRenderTarget(rt); renderer.render(s, cam); const px = await renderer.readRenderTargetPixelsAsync(rt, 0, 0, N, N); const c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d'), im = g.createImageData(N, N), flip = !renderer.backend.isWebGPUBackend; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const a = ((flip ? N - 1 - y : y) * N + x) * 4, b = (y * N + x) * 4, al2 = px[a + 3] / 255; for (let k = 0; k < 3; k++) im.data[b + k] = 255 * Math.pow(al2 ? Math.min(1, px[a + k] / 255 / al2) : 0, 1 / 2.2); im.data[b + 3] = px[a + 3]; } g.putImageData(im, 0, 0); out.push(c); }
