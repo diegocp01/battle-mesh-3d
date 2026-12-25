@@ -17,3 +17,12 @@ test('reset restores the deployment, undo and erase remove units', () => {
   assert.notDeepEqual([...s.count], n); s.cmd({ c: 'reset' }); assert.deepEqual([...s.count], n);
   s.cmd({ c: 'undo', stroke: 1 + T.WOLF }); assert.equal(s.count[0], 0); s.cmd({ c: 'erase', x: 0, z: 0, r: 400 }); assert.equal(s.count[1], 0);
 });
+test('drop spawns 1 unit on single click and streams multiple when held', () => {
+  const s = createSim(7);
+  s.cmd({ c: 'drop', x: 0, z: 40, type: T.LEGION, team: 0, gap: 1, stroke: 10, n: 1, r: 10, exact: true, seq: 0 });
+  assert.equal(s.count[0], 1);
+  s.cmd({ c: 'drop', x: 0, z: 40, type: T.LEGION, team: 0, gap: 1, stroke: 10, n: 6, r: 12, exact: false, seq: 1 });
+  assert.equal(s.count[0], 7);
+  s.cmd({ c: 'undo', stroke: 10 });
+  assert.equal(s.count[0], 0);
+});
