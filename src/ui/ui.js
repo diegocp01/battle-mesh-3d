@@ -19,7 +19,7 @@ export function buildUI({ S, A, battle, portraits, SCENARIOS, QUALITY }) {
   $('#menu').innerHTML = SCENARIOS.map((s, i) => `<button data-sc="${i}"><strong>${s.name}</strong><small>${s.text}</small></button>`).join('') + `<hr><button id="newWorld"><strong>New valley</strong><small>Generate fresh terrain and start from an empty field.</small></button>`;
   $('#help').innerHTML = `<dl><dt>Click</dt><dd>Drop 1 troop at the pointer</dd><dt>Hold click</dt><dd>Stream troops continuously from that spot</dd><dt>Wheel / Pinch</dt><dd>Zoom in and out</dd><dt>Space</dt><dd>Fight, pause, resume</dd><dt>, and .</dt><dd>Slower, faster</dd><dt>1 to 4</dt><dd>Faction</dd><dt>[ and ]</dt><dd>Spread / brush size</dd><dt>X</dt><dd>Erase units</dd><dt>U</dt><dd>Hide interface</dd></dl><p id="qual"></p>`;
   const API = {
-    hint(t, secs = 3) { hintEl.textContent = t; hintEl.classList.remove('quiet'); hintUntil = performance.now() + secs * 1000; },
+    hint(t, secs = 3) { if (!t) { hintEl.classList.add('quiet'); hintUntil = 0; return; } hintEl.textContent = t; hintEl.classList.remove('quiet'); hintUntil = performance.now() + secs * 1000; },
     banner(t, sub = '') { const b = $('#banner'); if (!t) { b.classList.remove('on'); return; } b.textContent = t; const s = document.createElement('small'); s.textContent = sub; b.append(s); b.classList.add('on'); clearTimeout(API.bt); API.bt = setTimeout(() => b.classList.remove('on'), 6500); },
     closeMenus() { $('#menu').hidden = $('#help').hidden = true; $('#menuBtn').setAttribute('aria-expanded', false); $('#helpBtn').setAttribute('aria-expanded', false); },
     pick(tool) { S.tool = S.tool === tool ? 'unit' : tool; API.sync(); API.hint(API.describe(), 5); },

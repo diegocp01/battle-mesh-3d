@@ -149,17 +149,17 @@ export class Crowd {
     const clampedGrad = sGrad.mul(min(float(1), float(1.5).div(max(sLen, float(1e-4)))));
     mat.normalNode = normalize(normalView.sub(clampedGrad.mul(bumpAmp).mul(near)));
 
-    // ---- Historical Natural Pigments, Weathering, Dirt, Blood & Contact Grounding ----
-    // Deepen raw digital RGB team hues into realistic historical dyed cloth/paint (still unmistakably distinct!)
-    const team = mix(pow(teamRaw, vec3(1.18)).mul(0.84), teamRaw, far.mul(0.55));
+    // ---- Crisp Faction Pigments, Weathering, Dirt, Blood & Contact Grounding ----
+    // Deep saturated pigments that stay rich crimson/cobalt/burnished-gold under bright sunlight & AgX tone mapping
+    const team = mix(pow(teamRaw, vec3(1.22)).mul(0.86), pow(teamRaw, vec3(1.12)).mul(0.95), far.mul(0.55));
     const lum = dot(vc.rgb, vec3(0.3, 0.6, 0.1));
-    let base = mix(vc.rgb, team.mul(lum.mul(1.26)), vc.a);
-    base = base.mul(seed.mul(0.28).add(0.86));
+    let base = mix(vc.rgb, team.mul(lum.mul(1.24).add(0.03)), vc.a);
+    base = base.mul(seed.mul(0.24).add(0.88));
 
-    // Rich forged steel contrast (darker iron core + gleaming specular) & bronze patina in crevices
+    // Crisp forged steel highlights & bronze patina in crevices
     const metalMask = wSteel.add(wGold);
-    base = mix(base, base.mul(0.82), wSteel);
-    base = base.mul(mix(float(1), float(0.66).add(ao.mul(0.42)), metalMask));
+    base = mix(base, base.mul(0.94), wSteel);
+    base = base.mul(mix(float(1), float(0.72).add(ao.mul(0.36)), metalMask));
     // Subtle skin anatomical warmth/coolness variation & cloth sun-bleaching on upper folds
     base = mix(base, base.mul(mix(vec3(0.95, 0.92, 0.9), vec3(1.06, 0.96, 0.91), gMacro.mul(0.35).add(0.5))), wSkin.mul(near));
     base = base.mul(float(1).add(smoothstep(0.6, 1.7, localM.y).mul(0.08).mul(wCloth)));
@@ -170,9 +170,9 @@ export class Crowd {
 
     // Organic battlefield mud & dust splatter creeping up boots, greaves, hooves, paws & cloak hems
     const mudNoise = smoothstep(-0.3, 0.65, gMed.add(gFine.mul(0.5)));
-    const footDust = smoothstep(0.46, 0.02, localM.y).mul(mudNoise.mul(0.45).add(0.2)).mul(0.48).mul(metalMask.mul(0.45).oneMinus());
+    const footDust = smoothstep(0.42, 0.02, localM.y).mul(mudNoise.mul(0.45).add(0.2)).mul(0.3).mul(metalMask.mul(0.45).oneMinus());
     base = mix(base, vec3(0.18, 0.135, 0.09), footDust);
-    base = mix(base, mix(team, base, 0.48), far.mul(0.36));
+    base = mix(base, mix(team, base, 0.44), far.mul(0.38));
 
     // Undead rot tint
     const g = dot(base, vec3(0.34, 0.5, 0.16));
@@ -189,9 +189,9 @@ export class Crowd {
     base = mix(base, vec3(0.01, 0.009, 0.008), charAmt.mul(0.86));
 
     // Ground contact shadow + direct cavity AO for film-grade solidity
-    const groundAO = smoothstep(0.0, 0.22, localM.y).mul(0.24).add(0.76);
+    const groundAO = smoothstep(0.0, 0.22, localM.y).mul(0.26).add(0.74);
     const finalAO = ao.mul(groundAO);
-    mat.colorNode = base.mul(finalAO.mul(0.38).add(0.62));
+    mat.colorNode = base.mul(finalAO.mul(0.42).add(0.58));
     mat.aoNode = finalAO;
 
     // ---- Physical Roughness, Metalness, Clearcoat, Sheen & Thin-Film Iridescence ----

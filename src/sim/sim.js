@@ -700,7 +700,7 @@ export function createSim(seed = 7) {
       const c = w.cell(X[i], Z[i]), L = w.treeCells[c], R = w.rockCells[c];
       if (u.r < 1.2 && L) for (const q of L) if (w.treeOn[q] && w.treeK[q] !== 3) push(i, w.treeX[q], w.treeZ[q], 0.35 * w.treeS[q] + u.r);
       if (R) for (const q of R) if (w.rockOn[q] && w.rockS[q] > 0.8) push(i, w.rockX[q], w.rockZ[q], w.rockS[q] * 0.75 + u.r * 0.7);
-      const b = w.bridge; if (Math.abs(Z[i] - b.z) < b.half - 2 && w.deck(X[i], Z[i]) > -1e8) X[i] = clamp(X[i], b.x - b.w + u.r * 0.6 + 0.3, b.x + b.w - u.r * 0.6 - 0.3);
+      const b = w.bridge; if (b && Math.abs(Z[i] - b.z) < b.half - 2 && w.deck(X[i], Z[i]) > -1e8) X[i] = clamp(X[i], b.x - b.w + u.r * 0.6 + 0.3, b.x + b.w - u.r * 0.6 - 0.3);
     }
     X[i] = clamp(X[i], -LIMIT, LIMIT); Z[i] = clamp(Z[i], -LIMIT, LIMIT);
     const g = w.ground(X[i], Z[i]), base = Math.max(g, -u.h * (t === T.GIANT ? 0.45 : 0.62));

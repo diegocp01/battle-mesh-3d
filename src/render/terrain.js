@@ -14,13 +14,13 @@ export class Terrain {
     this.huv = (p) => p.add(HALF).div(STEP).add(0.5).div(N); this.muv = (p) => p.add(HALF).div(SIZE);
     const nz = (p, s) => texture(noise, p.mul(s));
 
-    // Rich photorealistic meadow ecology shared seamlessly by ground and blades
+    // Rich photorealistic sunlit meadow ecology shared seamlessly by ground and blades
     this.grassColor = Fn(([p]) => {
       const a = nz(p, 0.0042).r, b = nz(p, 0.022).r, d = nz(p, 0.12).r, e = nz(p, 0.48).r;
-      const lush = vec3(0.064, 0.118, 0.022), olive = vec3(0.145, 0.172, 0.042), dryGold = vec3(0.245, 0.215, 0.072);
-      const col = mix(lush, olive, smoothstep(0.28, 0.72, a.mul(0.58).add(b.mul(0.42)))).toVar();
-      col.assign(mix(col, dryGold, smoothstep(0.55, 0.82, b.mul(0.55).add(d.mul(0.45))).mul(0.46)));
-      return col.mul(d.mul(0.52).add(e.mul(0.22)).add(0.64));
+      const lush = vec3(0.042, 0.165, 0.022), clover = vec3(0.105, 0.235, 0.036), sunlitGold = vec3(0.22, 0.255, 0.055);
+      const col = mix(lush, clover, smoothstep(0.26, 0.74, a.mul(0.58).add(b.mul(0.42)))).toVar();
+      col.assign(mix(col, sunlitGold, smoothstep(0.58, 0.86, b.mul(0.55).add(d.mul(0.45))).mul(0.38)));
+      return col.mul(d.mul(0.46).add(e.mul(0.18)).add(0.66));
     });
 
     const mat = new THREE.MeshStandardNodeMaterial(); mat.name = 'terrain';
@@ -35,12 +35,12 @@ export class Terrain {
     const rockA3 = nz(vec2(xz.x.add(P.y.mul(0.65)), xz.y.sub(P.y.mul(0.65))), 0.3).r;
     const rockN = rockA1.mul(0.46).add(rockA2.mul(0.34)).add(rockA3.mul(0.2));
     // Granite dark fissures, warm weathered face & alpine lichen patches on upper shelves
-    let rock = mix(vec3(0.072, 0.068, 0.062), vec3(0.29, 0.265, 0.23), smoothstep(0.22, 0.78, rockN)).mul(n3.r.mul(0.32).add(n4.g.mul(0.18)).add(0.78));
+    let rock = mix(vec3(0.068, 0.068, 0.072), vec3(0.32, 0.3, 0.27), smoothstep(0.22, 0.78, rockN)).mul(n3.r.mul(0.32).add(n4.g.mul(0.18)).add(0.78));
     const rockMoss = smoothstep(0.56, 0.86, up).mul(smoothstep(0.46, 0.74, n2.r)).mul(smoothstep(55, 16, P.y));
-    rock = mix(rock, vec3(0.08, 0.118, 0.036), rockMoss.mul(0.55));
+    rock = mix(rock, vec3(0.055, 0.145, 0.028), rockMoss.mul(0.55));
 
     // Churned mud, soil & hoof-trampled battlefield earth with damp puddle hollows
-    const dirt = mix(vec3(0.095, 0.06, 0.032), vec3(0.205, 0.142, 0.082), n2.r).mul(n3.r.mul(0.5).add(n4.g.mul(0.24)).add(0.62));
+    const dirt = mix(vec3(0.095, 0.055, 0.026), vec3(0.22, 0.145, 0.075), n2.r).mul(n3.r.mul(0.5).add(n4.g.mul(0.24)).add(0.62));
     // Riverbank pebbles & shingle gravel (crisp cellular pebble grain!)
     const pebble = smoothstep(0.3, 0.78, n4.g);
     const sand = mix(vec3(0.22, 0.185, 0.125), vec3(0.39, 0.335, 0.24), n2.r.mul(0.5).add(pebble.mul(0.5))).mul(n3.r.mul(0.34).add(0.8));
@@ -54,9 +54,9 @@ export class Terrain {
 
     let col = this.grassColor(xz);
     // Darker pine-needle forest floor tint in distant foothills
-    col = mix(col, vec3(0.055, 0.092, 0.036), smoothstep(190, 400, max(xz.x.abs(), xz.y.abs())).mul(0.7).mul(smoothstep(0.36, 0.56, n1.r)));
+    col = mix(col, vec3(0.038, 0.102, 0.028), smoothstep(190, 400, max(xz.x.abs(), xz.y.abs())).mul(0.7).mul(smoothstep(0.36, 0.56, n1.r)));
     // Subtle organic meadow soil peeking through turf in worn patches
-    col = mix(col, dirt, smoothstep(0.68, 0.88, n2.r.mul(0.6).add(n3.r.mul(0.4))).mul(0.26));
+    col = mix(col, dirt, smoothstep(0.72, 0.9, n2.r.mul(0.6).add(n3.r.mul(0.4))).mul(0.22));
     col = mix(col, dirt, trample.mul(0.9));
     // Damp puddle darkening in trampled churned mud hollows
     const puddle = trample.mul(smoothstep(0.62, 0.84, n2.r.mul(0.65).add(n1.r.mul(0.35)))).mul(smoothstep(0.88, 0.96, up));
@@ -116,7 +116,7 @@ export class Terrain {
     // ---- Photorealistic Alpine River & Lake Water (5-octave directional flow, Beer-Lambert absorption, riverbed caustics) ----
     const wm = new THREE.MeshStandardNodeMaterial({ transparent: true, depthWrite: false }); wm.name = 'water';
     const wp = positionWorld.xz, tt = this.time, inF = smoothstep(HALF, HALF - 20, max(wp.x.abs(), wp.y.abs()));
-    const depth = mix(float(2.6), texture(this.htex, this.huv(wp)).r.negate(), inF).toVar();
+    const depth = mix(float(-2.0), texture(this.htex, this.huv(wp)).r.negate(), inF).toVar();
     const wDist = positionWorld.distance(cameraPosition), far = smoothstep(280, 32, wDist), nearW = smoothstep(75, 6, wDist);
     // Faster riffles over shallow fords and river edges
     const shallowRiffle = smoothstep(0.9, 0.05, depth).mul(0.55).add(1);
@@ -202,11 +202,11 @@ export class Terrain {
     const fl = varying(gi.w), fz = varying(gi.z), bv = varying(base), tv = varying(t), sn = varying(mk.a);
     const flower = smoothstep(0.975, 0.977, fl).mul(smoothstep(0.7, 0.85, tv));
     const fc = mix(vec3(0.76, 0.6, 0.14), mix(vec3(0.58, 0.14, 0.1), vec3(0.76, 0.74, 0.78), smoothstep(0.5, 0.52, fz)), smoothstep(0.986, 0.988, fl));
-    // Root AO darkness at bottom of blades, warm golden dry stalks & sunlit tips
-    const dryStalk = smoothstep(0.78, 0.94, fz).mul(0.42);
-    const bladeCol = mix(this.grassColor(bv), vec3(0.28, 0.23, 0.085), dryStalk)
-      .mul(far ? tv.mul(1.15).add(0.55) : tv.mul(1.45).add(0.26))
-      .mul(mix(vec3(0.84, 1.02, 0.78), vec3(1.18, 1.04, 0.88), fl));
+    // Root AO darkness at bottom of blades, warm golden dry stalks & sunlit emerald tips
+    const dryStalk = smoothstep(0.8, 0.95, fz).mul(0.34);
+    const bladeCol = mix(this.grassColor(bv), vec3(0.25, 0.26, 0.065), dryStalk)
+      .mul(far ? tv.mul(1.2).add(0.5) : tv.mul(1.42).add(0.28))
+      .mul(mix(vec3(0.82, 1.05, 0.78), vec3(1.14, 1.06, 0.86), fl));
     mat.colorNode = mix(mix(bladeCol, vec3(0.64, 0.7, 0.78), sn.mul(tv)), fc, flower);
     mat.roughnessNode = mix(float(0.88), float(0.62), tv);
     const view = normalize(positionWorld.sub(cameraPosition));

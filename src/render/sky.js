@@ -23,10 +23,10 @@ export function noiseTexture(size = 512) {
 
 const c = (h) => new THREE.Color(h);
 export const TIMES = {
-  Dawn: { az: 1.15, el: 0.19, sun: c('#ffbc84'), si: 4.1, zen: c('#3d6fa8'), hor: c('#f0be93'), fog: c('#cfb6a4'), hemi: 0.86, gnd: c('#5e5340'), night: 0, exp: 1.15, fd: 0.00044, mist: 0.38 },
-  Noon: { az: 0.72, el: 0.88, sun: c('#fff5e3'), si: 5.6, zen: c('#2563b8'), hor: c('#b4d2ea'), fog: c('#a9c6dd'), hemi: 0.58, gnd: c('#686446'), night: 0, exp: 0.82, fd: 0.00024, mist: 0.12 },
-  Dusk: { az: -2.2, el: 0.11, sun: c('#ff8d48'), si: 4.3, zen: c('#2d4485'), hor: c('#e89262'), fog: c('#927c8c'), hemi: 1.28, gnd: c('#584848'), night: 0.14, exp: 1.32, fd: 0.00058, mist: 0.44 },
-  Night: { az: 0.6, el: 0.62, sun: c('#9ab7ff'), si: 1.35, zen: c('#050a1c'), hor: c('#152546'), fog: c('#121e38'), hemi: 0.92, gnd: c('#151c2a'), night: 1, exp: 1.62, fd: 0.00075, mist: 0.32 },
+  Dawn: { az: 1.05, el: 0.34, sun: c('#ffc488'), si: 5.4, zen: c('#2a62b0'), hor: c('#f2c090'), fog: c('#c9b2a0'), hemi: 0.52, gnd: c('#44402a'), night: 0, exp: 1.06, fd: 0.00024, mist: 0.14 },
+  Noon: { az: 0.78, el: 0.66, sun: c('#fff4df'), si: 5.7, zen: c('#1858c2'), hor: c('#a0cef0'), fog: c('#94bddc'), hemi: 0.42, gnd: c('#364424'), night: 0, exp: 0.87, fd: 0.00018, mist: 0.05 },
+  Dusk: { az: -2.15, el: 0.22, sun: c('#ff944d'), si: 5.2, zen: c('#223c84'), hor: c('#eb925c'), fog: c('#8c7288'), hemi: 0.68, gnd: c('#3d3234'), night: 0.1, exp: 1.18, fd: 0.0003, mist: 0.16 },
+  Night: { az: 0.6, el: 0.62, sun: c('#9ec0ff'), si: 2.1, zen: c('#060d24'), hor: c('#172c54'), fog: c('#12203d'), hemi: 0.68, gnd: c('#141d2e'), night: 1, exp: 1.55, fd: 0.00042, mist: 0.14 },
 };
 
 export class Sky {
@@ -96,25 +96,25 @@ export class Sky {
     this.envScene.add(new THREE.Mesh(new THREE.SphereGeometry(40, 48, 24), m2));
     this.pmrem = new THREE.PMREMGenerator(renderer);
 
-    // Physical aerial perspective + sunward golden Mie scattering + low-lying alpine river valley mist
+    // Physical aerial perspective kept cleanly beyond the active battlefield so near/mid contrast stays crisp
     const v = positionWorld.sub(cameraPosition), dist = length(v), dir = v.div(max(dist, float(0.001)));
     const hf = exp(max(positionWorld.y, 0).mul(-0.013)).mul(0.82).add(0.18);
-    const baseFog = exp(max(dist.sub(36), 0).mul(U.fd).mul(hf).negate()).oneMinus();
-    // Low river-valley morning mist hovering over water and low meadows
+    const baseFog = exp(max(dist.sub(165), 0).mul(U.fd).mul(hf).negate()).oneMinus();
+    // Subtle distant valley mist restricted to far horizons (>185 m) so fighting armies never wash out
     const mistNoise = texture(noise, positionWorld.xz.mul(0.009).add(vec2(U.time.mul(0.0025), U.time.mul(0.0012)))).r;
-    const valleyMist = exp(max(positionWorld.y.sub(1.2), 0).mul(-0.15)).mul(smoothstep(24, 155, dist)).mul(U.mist).mul(mistNoise.mul(0.55).add(0.65)).mul(0.42);
+    const valleyMist = exp(max(positionWorld.y.sub(2.0), 0).mul(-0.14)).mul(smoothstep(185, 520, dist)).mul(U.mist).mul(mistNoise.mul(0.55).add(0.65)).mul(0.28);
     this.fogAmount = saturate(baseFog.add(valleyMist.mul(baseFog.oneMinus())));
 
-    const sunInScatter = pow(saturate(dot(dir, U.dir)), 5.5).mul(mix(0.42, 0.1, U.night));
-    const aerialBase = mix(U.fog, this.gradient(vec3(dir.x, max(dir.y, 0.015), dir.z)), smoothstep(140, 1300, dist));
+    const sunInScatter = pow(saturate(dot(dir, U.dir)), 5.5).mul(mix(0.32, 0.1, U.night));
+    const aerialBase = mix(U.fog, this.gradient(vec3(dir.x, max(dir.y, 0.015), dir.z)), smoothstep(220, 1300, dist));
     const mistCol = mix(aerialBase, U.hor.mul(0.88).add(U.sun.mul(0.28)), saturate(valleyMist.mul(1.8)));
-    const fogCol = mistCol.add(U.sun.mul(sunInScatter).mul(smoothstep(35, 320, dist)));
+    const fogCol = mistCol.add(U.sun.mul(sunInScatter).mul(smoothstep(140, 420, dist)));
     this.fogColor = fogCol;
     scene.fogNode = fog(fogCol, this.fogAmount);
 
-    this.light = new THREE.DirectionalLight('#fff', 4.2); this.light.castShadow = true; this.light.shadow.mapSize.set(2048, 2048); this.light.shadow.normalBias = 0.06; this.light.shadow.bias = -0.0003; this.light.shadow.radius = 2; scene.add(this.light, this.light.target);
-    this.hemi = new THREE.HemisphereLight('#fff', '#776', 0.5); scene.add(this.hemi);
-    this.cur = { ...TIMES.Noon, sun: c('#fff'), zen: c('#fff'), hor: c('#fff'), fog: c('#fff'), gnd: c('#fff') }; this.exposure = 1; this.set('Dawn', true); void float; void vec2; void vec4;
+    this.light = new THREE.DirectionalLight('#fff', 5.8); this.light.castShadow = true; this.light.shadow.mapSize.set(2048, 2048); this.light.shadow.normalBias = 0.06; this.light.shadow.bias = -0.0003; this.light.shadow.radius = 2; scene.add(this.light, this.light.target);
+    this.hemi = new THREE.HemisphereLight('#fff', '#453', 0.44); scene.add(this.hemi);
+    this.cur = { ...TIMES.Noon, sun: c('#fff'), zen: c('#fff'), hor: c('#fff'), fog: c('#fff'), gnd: c('#fff') }; this.exposure = 1; this.set('Noon', true); void float; void vec2; void vec4;
   }
   set(name, now = false) { this.name = name; this.to = TIMES[name]; this.from = { ...this.cur, sun: this.cur.sun.clone(), zen: this.cur.zen.clone(), hor: this.cur.hor.clone(), fog: this.cur.fog.clone(), gnd: this.cur.gnd.clone() }; this.t = now ? 1 : 0; this.envAt = 0; this.apply(); }
   apply() {
@@ -133,7 +133,7 @@ export class Sky {
       this.envAt = this.t + 0.34; if (this.t === 1) this.dirty = false;
       const old = this.env; this.env = this.pmrem.fromScene(this.envScene, 0.02);
       this.scene.environment = this.env.texture;
-      this.scene.environmentIntensity = 0.78 - this.cur.night * 0.3;
+      this.scene.environmentIntensity = 0.56 - this.cur.night * 0.22;
       old?.dispose();
     }
     // fit the shadow frustum to what the camera is looking at, snapped to texels so it does not swim

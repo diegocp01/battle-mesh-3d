@@ -82,8 +82,7 @@ export class Battle {
     }
     const shots = [];
     const b = this.world.bridge;
-    // Low sweeping hero shot across the river & stone bridge looking toward the far army
-    shots.push({ x: b.x, z: b.z + 6, dist: 34, pitch: 0.16, yaw: 0.52 });
+    if (b) shots.push({ x: b.x, z: b.z + 6, dist: 34, pitch: 0.16, yaw: 0.52 });
     for (let tm = 0; tm < 4; tm++) {
       if (sn[tm] > 0) {
         const cx = sx[tm] / sn[tm], cz = sz[tm] / sn[tm];

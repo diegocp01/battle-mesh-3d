@@ -26,3 +26,10 @@ test('drop spawns 1 unit on single click and streams multiple when held', () => 
   s.cmd({ c: 'undo', stroke: 10 });
   assert.equal(s.count[0], 0);
 });
+test('default battlefield is all land with no water in the fighting arena', () => {
+  const s = createSim(7);
+  let minH = Infinity;
+  for (let i = 0; i < s.world.height.length; i++) minH = Math.min(minH, s.world.height[i]);
+  assert.ok(minH >= 2.0, `expected all-land valley >= 2.0m, got ${minH}`);
+  assert.equal(s.world.bridge, null);
+});

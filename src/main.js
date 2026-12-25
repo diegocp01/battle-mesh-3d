@@ -53,18 +53,18 @@ async function boot() {
     const vz = scenePass.getViewZNode().negate();
     let r = c.rgb;
     if (q.ao) {
-      const aoFade = smoothstep(220, 18, vz);
-      r = r.mul(mix(float(1), aoDenoised.r, aoFade.mul(0.58)));
+      const aoFade = smoothstep(235, 18, vz);
+      r = r.mul(mix(float(1), aoDenoised.r, aoFade.mul(0.68)));
     }
-    if (q.bloom) r = r.add(bloom(c, 0.24, 0.55, 0.96).rgb);
+    if (q.bloom) r = r.add(bloom(c, 0.22, 0.55, 0.98).rgb);
     const lum = dot(r, vec3(0.2126, 0.7152, 0.0722));
-    r = max(mix(vec3(lum), r, 1.07), 0);
-    r = pow(r.div(0.22), vec3(1.06)).mul(0.22);
-    const split = mix(vec3(0.955, 0.985, 1.045), vec3(1.03, 1.0, 0.955), smoothstep(0.06, 0.7, lum));
+    r = max(mix(vec3(lum), r, 1.16), 0);
+    r = pow(r.div(0.2), vec3(1.14)).mul(0.2);
+    const split = mix(vec3(0.95, 0.985, 1.05), vec3(1.035, 1.005, 0.96), smoothstep(0.06, 0.72, lum));
     r = r.mul(split);
-    const grain = fract(sin(dot(uv().mul(vec2(1291.7, 783.3)).add(postTime.mul(13.7)), vec2(12.9898, 78.233))).mul(43758.5453)).sub(0.5).mul(0.011);
+    const grain = fract(sin(dot(uv().mul(vec2(1291.7, 783.3)).add(postTime.mul(13.7)), vec2(12.9898, 78.233))).mul(43758.5453)).sub(0.5).mul(0.009);
     const v = uv().sub(0.5).length();
-    r = max(r.add(grain.mul(smoothstep(0.9, 0.05, lum))), 0).mul(smoothstep(1.04, 0.34, v).mul(0.26).add(0.74));
+    r = max(r.add(grain.mul(smoothstep(0.9, 0.05, lum))), 0).mul(smoothstep(1.12, 0.38, v).mul(0.18).add(0.82));
     pipe.outputNode = vec4(saturate(r.div(60)).mul(60), float(1));
     pipe.needsUpdate = true;
   };
@@ -155,7 +155,7 @@ async function boot() {
 
   const undo = () => { const s = S.strokes.pop(); if (s) battle.cmd({ c: 'undo', stroke: s }); };
   const A = {
-    fight() { audio.start(); if (!battle.fighting && !A.live) { const c = battle.stats.count; if ([...c].filter((v) => v > 0).length < 2) { ui.hint('Drop at least two factions first. Pick a colour, pick a unit, then click or hold on the ground.', 4); return; } A.live = true; battle.cmd({ c: 'fight' }); battle.paused = false; A.start = performance.now(); audio.horn(); A.won = false; } else battle.paused = !battle.paused; ui.sync(); },
+    fight() { audio.start(); if (!battle.fighting && !A.live) { const c = battle.stats.count; if ([...c].filter((v) => v > 0).length < 2) { ui.hint('Drop at least two factions first. Pick a colour, pick a unit, then click or hold on the ground.', 4); return; } A.live = true; battle.cmd({ c: 'fight' }); battle.paused = false; A.start = performance.now(); audio.horn(); A.won = false; ui.hint(''); } else battle.paused = !battle.paused; ui.sync(); },
     speed(v) { S.speed = v; battle.speed = v; battle.paused = false; ui.sync(); },
     reset() { const had = A.live; battle.cmd({ c: 'reset' }); A.live = A.won = false; for (const i of props.burn.keys()) world.treeOn[i] = 1; props.burn.clear(); props.dirty = true; for (let i = 0; i < world.mask.length; i += 4) world.mask[i] = world.mask[i + 1] = 0; fx.maskDirty = true; battle.paused = false; ui.banner(''); if (had) ui.hint('The armies are back where you placed them.', 3); ui.sync(); },
     clear() { battle.cmd({ c: 'clear' }); A.live = A.won = false; S.strokes.length = 0; for (const i of props.burn.keys()) world.treeOn[i] = 1; props.burn.clear(); props.dirty = true; for (let i = 0; i < world.mask.length; i += 4) world.mask[i] = world.mask[i + 1] = 0; fx.maskDirty = true; battle.paused = false; ui.banner(''); ui.sync(); },

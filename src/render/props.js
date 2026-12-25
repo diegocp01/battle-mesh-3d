@@ -62,7 +62,7 @@ function treeGeo(kind, lod) {
   const g = new Geo(), r = mulberry(kind * 31 + 7), hi = lod === 0;
   if (kind === 0) {
     // Wind-sculpted realistic alpine spruce (ragged irregular boughs at BOTH LOD 0 and LOD 1 — NO cartoon cones!)
-    const col = rgb('#2b4e26'), bark = rgb('#4a3323');
+    const col = rgb('#1e4f21'), bark = rgb('#4d311f');
     g.trunk([[0, -0.45, 0, 0.3], [0.03, 1.4, -0.02, 0.22], [0.07, 4.4, 0.03, 0.13], [0.02, 7.2, 0.01, 0.06], [0, 9.2, 0, 0.02]], bark, hi ? 10 : 5);
     // Dead woody lower branch stubs for realism
     if (hi) for (let s = 0; s < 5; s++) {
@@ -91,7 +91,7 @@ function treeGeo(kind, lod) {
     }
   } else if (kind === 1) {
     // Ancient oak: buttressed trunk, gnarled multi-tier limbs, deep woodland olive canopy
-    const col = rgb('#466628'), bark = rgb('#4e3c2d');
+    const col = rgb('#3b6e22'), bark = rgb('#4a3726');
     g.trunk([[0, -0.45, 0, 0.54], [0.04, 0.65, 0, 0.33], [0.12, 2.35, 0.05, 0.24], [0.1, 4.4, 0, 0.08]], bark, hi ? 12 : 5);
     if (hi) for (const [x, y, z] of [[1.65, 4.2, 0.45], [-1.55, 4.0, 0.72], [0.22, 4.3, -1.58], [0.35, 3.9, 1.48], [-0.85, 4.7, -0.8]]) {
       g.trunk([[0.1, 2.15, 0, 0.145], [x * 0.54, 3.2, z * 0.54, 0.095], [x, y, z, 0.03]], bark, 6);
@@ -101,13 +101,13 @@ function treeGeo(kind, lod) {
     }
   } else if (kind === 2) {
     // Silver birch: pale lenticel-striped trunk + delicate weeping foliage
-    const col = rgb('#708734'), bark = rgb('#ccc6b6');
+    const col = rgb('#66942a'), bark = rgb('#d8d3c4');
     g.trunk([[0, -0.35, 0, 0.18], [0.06, 1.6, 0.02, 0.135], [0.09, 3.6, 0.03, 0.09], [-0.04, 6.5, 0, 0.025]], bark, hi ? 9 : 5, 1);
     for (const [x, y, z, q] of [[0, 5.95, 0, 1.05], [0.48, 4.72, 0.2, 1.2], [-0.48, 4.22, -0.25, 1.2], [0.1, 3.42, 0.32, 0.98]]) {
       hi ? (g.blob([x, y, z], [q * 0.5, q * 0.68, q * 0.5], col.map((v) => v * 0.52), r, 7), g.leaves([x, y, z], [q, q * 1.18, q], 108, 0.18, col, r, 0.46)) : g.leaves([x, y, z], [q, q * 1.16, q], 28, 0.42, col, r, 0.42);
     }
   } else {
-    const col = rgb('#4f6b2e');
+    const col = rgb('#3f6b26');
     for (const [x, y, z, q] of [[0, 0.55, 0, 0.84], [0.62, 0.4, 0.25, 0.64], [-0.54, 0.4, -0.3, 0.64]]) hi ? g.leaves([x, y, z], [q, q * 0.8, q], 88, 0.16, col, r) : g.leaves([x, y, z], [q, q * 0.8, q], 26, 0.34, col, r);
   }
   return g.done();
@@ -125,7 +125,7 @@ function rockGeo(seed, detail) {
     p.setXYZ(i, v.x * k, v.y * k * 0.72, v.z * k);
   }
   g.computeVertexNormals();
-  const c = new Float32Array(p.count * 4); for (let i = 0; i < p.count; i++) c.set([0.24, 0.225, 0.2, 0], i * 4);
+  const c = new Float32Array(p.count * 4); for (let i = 0; i < p.count; i++) c.set([0.26, 0.255, 0.24, 0], i * 4);
   g.setAttribute('aCol', new THREE.BufferAttribute(c, 4)); g.deleteAttribute('uv'); return g;
 }
 
@@ -174,7 +174,7 @@ export class Props {
         const wet = smoothstep(0.38, -0.15, P.y);
         let rCol = vc.rgb.mul(nn.mul(0.92).add(micro.mul(0.32)).add(0.36)).mul(tint.mul(0.35).add(0.85));
         rCol = mix(rCol, vec3(0.36, 0.38, 0.28), lichen.mul(0.35));
-        rCol = mix(rCol, vec3(0.072, 0.118, 0.028), moss.mul(0.84));
+        rCol = mix(rCol, vec3(0.055, 0.145, 0.025), moss.mul(0.84));
         m.colorNode = rCol.mul(wet.mul(-0.52).add(1));
         m.roughnessNode = mix(mix(float(0.9), float(0.62), smoothstep(0.45, 0.85, nn)), float(0.22), wet);
         m.normalNode = screenBump(nn.mul(0.6).add(micro.mul(0.4)), float(0.032), distFade);
@@ -221,8 +221,10 @@ export class Props {
   }
   ignite(i) { this.burn.set(i, { t: 0 }); this.dirty = true; }
   buildBridge() {
-    if (this.bridge) { this.scene.remove(this.bridge); this.bridge.geometry.dispose(); }
-    const b = this.w.bridge, P = [], C = [], I = [], rnd = mulberry(5), A = rgb('#978770');
+    if (this.bridge) { this.scene.remove(this.bridge); this.bridge.geometry.dispose(); this.bridge = null; }
+    const b = this.w.bridge;
+    if (!b) return;
+    const P = [], C = [], I = [], rnd = mulberry(5), A = rgb('#978770');
     const pushGeo = (g, k = 1) => {
       const o = P.length / 3, p = g.attributes.position, sh = (0.76 + rnd() * 0.42) * k;
       for (let i = 0; i < p.count; i++) { P.push(p.getX(i), p.getY(i), p.getZ(i)); C.push(A[0] * sh, A[1] * sh, A[2] * sh); }
