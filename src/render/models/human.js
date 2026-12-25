@@ -1,7 +1,7 @@
 import { MAT, Skeleton } from '../modelkit.js';
 import { CLIP } from '../../shared/units.js';
 
-export const SKIN = '#c98f68';
+export const SKIN = '#bd845e';
 const S = Math.sin, C = Math.cos, TAU = Math.PI * 2;
 export const ease = (t) => t * t * (3 - 2 * t);
 export const seg = (t, a, b) => ease(Math.min(1, Math.max(0, (t - a) / (b - a))));
@@ -38,7 +38,7 @@ export function humanBody(k, o = {}) {
       { p: [x * 0.106, Y(0.35), Z - 0.012], r: [0.063, 0.068], b: 'shin' + n, c: calfCol, mat: calfMat },
       { p: [x * 0.107, Y(0.18), Z - 0.005], r: [0.044, 0.048], b: 'shin' + n, c: calfCol, mat: calfMat },
       { p: [x * 0.108, Y(0.08), Z], r: [0.038, 0.042], b: 'shin' + n, c: calfCol, mat: calfMat },
-    ], { seg: 10, rough: legMat === MAT.CLOTH ? 0.88 : 0.72, capA: true, capB: true });
+    ], { seg: 10, rough: legMat === MAT.CLOTH ? 0.88 : 0.58, capA: true, capB: true });
 
     // Sculpted knee patella contour
     k.ball('shin' + n, [x * 0.105, Y(0.51), Z + 0.042], [0.038, 0.042, 0.028], calfCol, { seg: 7, mat: calfMat, max: 0 });
@@ -68,12 +68,12 @@ export function humanBody(k, o = {}) {
     // Continuous anatomical arm (deltoid -> bicep -> elbow -> forearm -> wrist) with smooth 2-bone blend
     k.ball('arm' + n, [x * 0.212, Y(1.395), Z], [0.076, 0.082, 0.08], o.sleeve || skin, { seg: 9, team: o.sleeveTeam || 0, mat: sleeveMat, rough: sleeveMat === MAT.CLOTH ? 0.9 : 0.74, max: 1 });
     k.tube([
-      { p: [x * 0.216, Y(1.405), Z], r: [0.064, 0.066], b: 'arm' + n, c: o.sleeve || skin, team: o.sleeveTeam || 0, mat: sleeveMat, rough: sleeveMat === MAT.CLOTH ? 0.9 : 0.72 },
-      { p: [x * 0.232, Y(1.27), Z + 0.004], r: [0.06, 0.064], b: 'arm' + n, c: o.sleeve || skin, team: o.sleeveTeam || 0, mat: sleeveMat, rough: sleeveMat === MAT.CLOTH ? 0.9 : 0.72 },
-      { p: [x * 0.244, Y(1.16), Z], r: [0.049, 0.05], b: 'arm' + n, c: o.sleeve || skin, team: o.sleeveTeam || 0, mat: sleeveMat, rough: sleeveMat === MAT.CLOTH ? 0.9 : 0.72 },
-      { p: [x * 0.246, Y(1.11), Z + 0.002], r: [0.049, 0.05], b: 'fore' + n, c: o.fore || skin, team: o.foreTeam || 0, mat: foreMat, rough: foreMat === MAT.CLOTH ? 0.9 : 0.72 },
-      { p: [x * 0.251, Y(1.02), Z + 0.006], r: [0.048, 0.05], b: 'fore' + n, c: o.fore || skin, team: o.foreTeam || 0, mat: foreMat, rough: foreMat === MAT.CLOTH ? 0.9 : 0.72 },
-      { p: [x * 0.256, Y(0.9), Z + 0.01], r: [0.032, 0.035], b: 'fore' + n, c: o.fore || skin, team: o.foreTeam || 0, mat: foreMat, rough: foreMat === MAT.CLOTH ? 0.9 : 0.72 },
+      { p: [x * 0.216, Y(1.405), Z], r: [0.064, 0.066], b: 'arm' + n, c: o.sleeve || skin, team: o.sleeveTeam || 0, mat: sleeveMat, rough: sleeveMat === MAT.CLOTH ? 0.9 : 0.58 },
+      { p: [x * 0.232, Y(1.27), Z + 0.004], r: [0.06, 0.064], b: 'arm' + n, c: o.sleeve || skin, team: o.sleeveTeam || 0, mat: sleeveMat, rough: sleeveMat === MAT.CLOTH ? 0.9 : 0.58 },
+      { p: [x * 0.244, Y(1.16), Z], r: [0.049, 0.05], b: 'arm' + n, c: o.sleeve || skin, team: o.sleeveTeam || 0, mat: sleeveMat, rough: sleeveMat === MAT.CLOTH ? 0.9 : 0.58 },
+      { p: [x * 0.246, Y(1.11), Z + 0.002], r: [0.049, 0.05], b: 'fore' + n, c: o.fore || skin, team: o.foreTeam || 0, mat: foreMat, rough: foreMat === MAT.CLOTH ? 0.9 : 0.58 },
+      { p: [x * 0.251, Y(1.02), Z + 0.006], r: [0.048, 0.05], b: 'fore' + n, c: o.fore || skin, team: o.foreTeam || 0, mat: foreMat, rough: foreMat === MAT.CLOTH ? 0.9 : 0.58 },
+      { p: [x * 0.256, Y(0.9), Z + 0.01], r: [0.032, 0.035], b: 'fore' + n, c: o.fore || skin, team: o.foreTeam || 0, mat: foreMat, rough: foreMat === MAT.CLOTH ? 0.9 : 0.58 },
     ], { seg: 10, capA: true, capB: true });
     // Clean sleeve cuff trim at elbow when wearing short sleeves (eliminates sleeve-to-arm seam artifacts)
     if (o.sleeve && o.sleeve !== (o.fore || skin) && !o.noCuff) {
@@ -113,7 +113,7 @@ export function humanBody(k, o = {}) {
   // ---- Sculpted Human Head & Face ----
   // Anatomically contoured cranium with cheekbones, temple narrowing, brow and occipital curve
   k.ball('head', [0, Y(1.67), Z + 0.012], [0.084, 0.114, 0.1], skin, {
-    seg: 12, mat: skinMat, rough: 0.68,
+    seg: 12, mat: skinMat, rough: 0.56,
     deform(q, u, v) {
       const fz = Math.max(0, q.z / 0.1);
       // Cheekbone contour & gentle taper at lower jaw

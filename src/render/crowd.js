@@ -1,5 +1,5 @@
 // GPU crowd: one draw call per unit type and detail level. Skeletal clips are baked into a single
-// float texture with 2-bone smooth skinning and full procedural PBR material classes.
+// float texture with 2-bone smooth skinning and film-grade procedural PBR materiality.
 import * as THREE from 'three/webgpu';
 import {
   Fn, If, abs, attribute, cameraPosition, cos, cross, dFdx, dFdy, dot, float, floor,
@@ -15,14 +15,14 @@ export const FRAMES = 20, ROWS = FRAMES + 1, ISTRIDE = 16;
 const LOOPING = new Set([CLIP.IDLE, CLIP.WALK, CLIP.RUN, CLIP.GUARD, CLIP.ROOF, CLIP.AIR, CLIP.FLY]);
 export const rowOf = (type, clip) => (type * CLIP_COUNT + clip) * ROWS;
 export const looping = (type, clip) => LOOPING.has(clip) || (type === 10 && clip === CLIP.TAUNT);
-const LOD_DIST = UNITS.map((u) => { const s = Math.max(u.h, u.r * 1.6); return [18 + s * 11, 52 + s * 30]; });
+const LOD_DIST = UNITS.map((u) => { const s = Math.max(u.h, u.r * 1.6); return [18 + s * 11, 54 + s * 32]; });
 
 export class Crowd {
   constructor(scene) {
     this.group = new THREE.Group(); this.group.name = 'crowd'; scene.add(this.group);
     this.sun = uniform(new THREE.Vector3(0.4, 0.75, 0.5).normalize());
     this.sunCol = uniform(new THREE.Color('#fff2dc'));
-    this.rim = uniform(0.15);
+    this.rim = uniform(0.14);
     this.time = uniform(0);
     this.scales = MODELS.map((m) => m.scale || 1);
     const skels = MODELS.map((m) => m.skeleton()), maxB = Math.max(...skels.map((s) => s.list.length));
@@ -53,6 +53,7 @@ export class Crowd {
 
   makeMaterial() {
     const mat = new THREE.MeshPhysicalNodeMaterial(); mat.name = 'crowd'; mat.side = THREE.FrontSide;
+    mat.iridescenceIOR = 1.48;
     const iA = attribute('iA', 'vec4'), iB = attribute('iB', 'vec4'), iC = attribute('iC', 'vec4'), iD = attribute('iD', 'vec4');
     const aMat = attribute('aMat', 'vec4'), aCol = attribute('aCol', 'vec4'), aSkin = attribute('aSkin', 'vec4');
     const tex = this.tex, teams = uniformArray(TEAMS.map((t) => new THREE.Color(t.color)), 'color');
@@ -96,13 +97,13 @@ export class Crowd {
       return rot(p).add(iA.xyz);
     })();
 
-    // ---- Fragment PBR: per-material micro-detail, normal perturbation, baked AO, clearcoat, sheen, SSS ----
-    const team = varying(teams.element(int(iC.z.add(0.5)))), S = varying(iD), seed = varying(iC.w);
+    // ---- Fragment Photorealistic PBR ----
+    const teamRaw = varying(teams.element(int(iC.z.add(0.5)))), S = varying(iD), seed = varying(iC.w);
     const surf = varying(aMat), vc = varying(aCol), ao = varying(aSkin.w);
     const localM = varying(attribute('position', 'vec3').mul(iB.w));
-    const dist = positionWorld.distance(cameraPosition), far = smoothstep(48, 240, dist), near = smoothstep(34, 3.2, dist);
+    const dist = positionWorld.distance(cameraPosition), far = smoothstep(52, 240, dist), near = smoothstep(38, 2.8, dist);
 
-    // 3D seamless gyroid noise helper in rest-pose world-meter coordinates (zero texture swimming)
+    // Seamless 3D gyroid harmonics in rest-pose meters (zero swimming across bones)
     const gyr = (v) => dot(sin(v), cos(v.yzx));
     const pOff = localM.add(vec3(seed.mul(13.7), seed.mul(5.3), seed.mul(19.1)));
 
@@ -111,23 +112,32 @@ export class Crowd {
     const mW = (id) => saturate(float(1).sub(abs(mId.sub(id)).mul(2)));
     const wSkin = mW(0), wSteel = mW(1), wGold = mW(2), wCloth = mW(3), wLeather = mW(4), wFur = mW(5), wChitin = mW(6), wWood = mW(7);
 
-    // Per-material procedural micro-height fields
-    const gFine = gyr(pOff.mul(36)), gMed = gyr(pOff.mul(16));
-    const hSkin = gFine.mul(0.35).add(gyr(pOff.mul(82)).mul(0.2));
-    const hSteel = sin(pOff.y.mul(145).add(gMed.mul(2.8))).mul(0.28).add(gyr(pOff.mul(26)).mul(0.55));
-    const hGold = gyr(pOff.mul(30)).mul(0.52).add(gyr(pOff.mul(70)).mul(0.26));
-    const hCloth = sin(pOff.x.add(pOff.z).mul(135)).mul(sin(pOff.y.mul(135))).mul(0.5).add(gMed.mul(0.35));
-    const hLeather = sin(pOff.y.mul(28).add(gyr(pOff.mul(8.5)).mul(2.6))).mul(0.55).add(gFine.mul(0.45));
-    const hFur = gyr(vec3(pOff.x.mul(78), pOff.y.mul(18), pOff.z.mul(78))).mul(0.62).add(gyr(vec3(pOff.x.mul(155), pOff.y.mul(36), pOff.z.mul(155))).mul(0.32));
-    const hChitin = abs(sin(pOff.x.add(pOff.z).mul(19).add(sin(pOff.y.mul(18)).mul(0.75))).mul(cos(pOff.y.mul(22).sub(pOff.x.sub(pOff.z).mul(9.5))))).mul(1.15).sub(0.55).add(gFine.mul(0.22));
-    const hWood = sin(pOff.x.add(pOff.z).mul(48).add(gyr(vec3(pOff.x.mul(14), pOff.y.mul(3.5), pOff.z.mul(14))).mul(3.6))).mul(0.58).add(gMed.mul(0.35));
+    // Rich multi-octave procedural height fields for tactile surface realism
+    const gMacro = gyr(pOff.mul(7.5)), gMed = gyr(pOff.mul(18)), gFine = gyr(pOff.mul(42)), gMicro = gyr(pOff.mul(96));
+    // Skin: pores + subtle subdermal organic variation
+    const hSkin = gFine.mul(0.32).add(gMicro.mul(0.24)).add(gMacro.mul(0.18));
+    // Steel: directional brushed grain + forged hammer dimples + micro-scratches
+    const scratch = pow(saturate(sin(pOff.x.mul(190).add(pOff.y.mul(85)).add(gMed.mul(4.5))).abs().oneMinus()), 6);
+    const hSteel = sin(pOff.y.mul(165).add(gMed.mul(3.1))).mul(0.26).add(gyr(pOff.mul(28)).mul(0.52)).sub(scratch.mul(0.45));
+    // Gold/Bronze: hand-chased hammered metalwork
+    const hGold = gyr(pOff.mul(32)).mul(0.5).add(gFine.mul(0.3));
+    // Cloth: warp & weft woven linen cross-hatch + subtle fabric crease slub
+    const hCloth = sin(pOff.x.add(pOff.z).mul(145)).mul(sin(pOff.y.mul(145))).mul(0.52).add(gMed.mul(0.34)).add(gMacro.mul(0.18));
+    // Leather & Elephant hide: organic pebble grain + deep wrinkled fold troughs
+    const hLeather = sin(pOff.y.mul(26).add(gyr(pOff.mul(8.5)).mul(2.8))).mul(0.56).add(gFine.mul(0.42)).add(gMicro.mul(0.18));
+    // Fur & Hair: fine layered clumped directional strands
+    const hFur = gyr(vec3(pOff.x.mul(82), pOff.y.mul(18), pOff.z.mul(82))).mul(0.6).add(gyr(vec3(pOff.x.mul(165), pOff.y.mul(38), pOff.z.mul(165))).mul(0.34));
+    // Chitin & Dragon Scales: overlapping diamond/scalloped armor plates + micro-striation
+    const hChitin = abs(sin(pOff.x.add(pOff.z).mul(20).add(sin(pOff.y.mul(19)).mul(0.8))).mul(cos(pOff.y.mul(23).sub(pOff.x.sub(pOff.z).mul(10))))).mul(1.22).sub(0.56).add(gFine.mul(0.22));
+    // Wood & Stone: elongated growth-ring fibers + rough grain
+    const hWood = sin(pOff.x.add(pOff.z).mul(52).add(gyr(vec3(pOff.x.mul(14), pOff.y.mul(3.5), pOff.z.mul(14))).mul(3.8))).mul(0.6).add(gMed.mul(0.34));
 
     const microH = hSkin.mul(wSkin).add(hSteel.mul(wSteel)).add(hGold.mul(wGold)).add(hCloth.mul(wCloth))
       .add(hLeather.mul(wLeather)).add(hFur.mul(wFur)).add(hChitin.mul(wChitin)).add(hWood.mul(wWood));
 
-    const bumpAmp = float(0.0028).mul(wSkin).add(float(0.0055).mul(wSteel)).add(float(0.0046).mul(wGold))
-      .add(float(0.0062).mul(wCloth)).add(float(0.0088).mul(wLeather)).add(float(0.0096).mul(wFur))
-      .add(float(0.011).mul(wChitin)).add(float(0.008).mul(wWood));
+    const bumpAmp = float(0.003).mul(wSkin).add(float(0.0062).mul(wSteel)).add(float(0.005).mul(wGold))
+      .add(float(0.0068).mul(wCloth)).add(float(0.0098).mul(wLeather)).add(float(0.0105).mul(wFur))
+      .add(float(0.012).mul(wChitin)).add(float(0.0088).mul(wWood));
 
     // Tangent-free screen-space surface-gradient bump perturbation (Morten Mikkelsen)
     const dPx = dFdx(positionView), dPy = dFdy(positionView);
@@ -136,77 +146,93 @@ export class Crowd {
     const invDet = det.sign().div(max(det.abs(), float(1e-5)));
     const sGrad = r1.mul(dFdx(microH)).add(r2.mul(dFdy(microH))).mul(invDet);
     const sLen = length(sGrad);
-    const clampedGrad = sGrad.mul(min(float(1), float(1.45).div(max(sLen, float(1e-4)))));
+    const clampedGrad = sGrad.mul(min(float(1), float(1.5).div(max(sLen, float(1e-4)))));
     mat.normalNode = normalize(normalView.sub(clampedGrad.mul(bumpAmp).mul(near)));
 
-    // ---- Base Albedo + Material Tonal Depth + Ground Dust + Battle Weathering ----
+    // ---- Historical Natural Pigments, Weathering, Dirt, Blood & Contact Grounding ----
+    // Deepen raw digital RGB team hues into realistic historical dyed cloth/paint (still unmistakably distinct!)
+    const team = mix(pow(teamRaw, vec3(1.18)).mul(0.84), teamRaw, far.mul(0.55));
     const lum = dot(vc.rgb, vec3(0.3, 0.6, 0.1));
-    let base = mix(vc.rgb, team.mul(lum.mul(1.25)), vc.a);
-    base = base.mul(seed.mul(0.28).add(0.86));                                                      // individual variation
-    // Subtle micro-contrast from surface grain + metal cavity patina / edge wear
-    const grainTint = float(1).add(microH.mul(float(0.065).mul(wCloth.add(wLeather).add(wWood)).add(float(0.11).mul(wFur.add(wChitin))).add(float(0.045).mul(wSteel.add(wGold)))).mul(near));
-    base = base.mul(grainTint);
+    let base = mix(vc.rgb, team.mul(lum.mul(1.26)), vc.a);
+    base = base.mul(seed.mul(0.28).add(0.86));
+
+    // Rich forged steel contrast (darker iron core + gleaming specular) & bronze patina in crevices
     const metalMask = wSteel.add(wGold);
-    base = base.mul(mix(float(1), float(0.76).add(ao.mul(0.3)), metalMask));                        // oil/patina in armor crevices, bright edges
-    // Subtle battlefield dust on boots, hooves & paws
-    const footDust = smoothstep(0.36, 0.02, localM.y).mul(0.24).mul(metalMask.mul(0.5).oneMinus());
-    base = mix(base, vec3(0.25, 0.2, 0.14), footDust);
-    base = mix(base, mix(team, base, 0.48), far.mul(0.38));                                         // factions stay readable from high altitude
+    base = mix(base, base.mul(0.82), wSteel);
+    base = base.mul(mix(float(1), float(0.66).add(ao.mul(0.42)), metalMask));
+    // Subtle skin anatomical warmth/coolness variation & cloth sun-bleaching on upper folds
+    base = mix(base, base.mul(mix(vec3(0.95, 0.92, 0.9), vec3(1.06, 0.96, 0.91), gMacro.mul(0.35).add(0.5))), wSkin.mul(near));
+    base = base.mul(float(1).add(smoothstep(0.6, 1.7, localM.y).mul(0.08).mul(wCloth)));
+
+    // Surface micro-contrast from procedural grain
+    const grainTint = float(1).add(microH.mul(float(0.07).mul(wCloth.add(wLeather).add(wWood)).add(float(0.115).mul(wFur.add(wChitin))).add(float(0.055).mul(wSteel.add(wGold)))).mul(near));
+    base = base.mul(grainTint);
+
+    // Organic battlefield mud & dust splatter creeping up boots, greaves, hooves, paws & cloak hems
+    const mudNoise = smoothstep(-0.3, 0.65, gMed.add(gFine.mul(0.5)));
+    const footDust = smoothstep(0.46, 0.02, localM.y).mul(mudNoise.mul(0.45).add(0.2)).mul(0.48).mul(metalMask.mul(0.45).oneMinus());
+    base = mix(base, vec3(0.18, 0.135, 0.09), footDust);
+    base = mix(base, mix(team, base, 0.48), far.mul(0.36));
 
     // Undead rot tint
     const g = dot(base, vec3(0.34, 0.5, 0.16));
-    base = mix(base, vec3(0.4, 0.58, 0.28).mul(g.mul(1.25).add(0.02)), S.x.mul(0.62).mul(vc.a.mul(0.7).oneMinus()));
+    base = mix(base, vec3(0.38, 0.55, 0.25).mul(g.mul(1.25).add(0.02)), S.x.mul(0.64).mul(vc.a.mul(0.7).oneMinus()));
 
-    // Wounds: wet glistening arterial blood blotches
+    // Wounds: glistening wet arterial crimson blood
     const sx9 = seed.mul(40);
     const blot = smoothstep(0.2, 0.42, sin(localM.x.mul(13).add(sin(localM.z.mul(8).add(sx9)).mul(1.9))).mul(sin(localM.y.mul(11).add(sin(localM.x.mul(10)).mul(1.8)).add(sx9.mul(0.4)))).mul(sin(localM.z.mul(12).add(sin(localM.y.mul(7).add(sx9)).mul(1.7)))));
     const blood = blot.mul(saturate(S.w)).mul(vc.a.mul(-0.4).add(0.88));
-    base = mix(base, vec3(0.14, 0.011, 0.009), blood);
+    base = mix(base, vec3(0.11, 0.008, 0.007), blood);
 
-    // Fire char: dark rough soot
+    // Fire char: deep rough charcoal soot
     const charAmt = saturate(S.y);
-    base = mix(base, vec3(0.012, 0.011, 0.01), charAmt.mul(0.84));
+    base = mix(base, vec3(0.01, 0.009, 0.008), charAmt.mul(0.86));
 
-    // Apply subtle direct cavity darkening so AO reads even under direct sunlight
-    mat.colorNode = base.mul(ao.mul(0.34).add(0.66));
-    mat.aoNode = ao;
+    // Ground contact shadow + direct cavity AO for film-grade solidity
+    const groundAO = smoothstep(0.0, 0.22, localM.y).mul(0.24).add(0.76);
+    const finalAO = ao.mul(groundAO);
+    mat.colorNode = base.mul(finalAO.mul(0.38).add(0.62));
+    mat.aoNode = finalAO;
 
-    // ---- Physically Based Roughness, Metalness, Clearcoat & Fabric/Fur Sheen ----
-    const roughVar = microH.mul(float(0.075).mul(wSteel.add(wGold).add(wLeather)).add(float(0.05).mul(wSkin.add(wChitin).add(wWood)))).mul(near);
-    let rough = saturate(surf.x.add(roughVar).add(ao.oneMinus().mul(0.18).mul(metalMask)));
-    rough = mix(rough, float(0.92), footDust.mul(0.7));
-    rough = mix(rough, float(0.13), blood);                                                         // wet glossy blood
-    rough = mix(rough, float(0.97), charAmt.mul(0.85));                                             // dry charcoal soot
-    mat.roughnessNode = clamp01Node(rough, 0.08, 0.99);
+    // ---- Physical Roughness, Metalness, Clearcoat, Sheen & Thin-Film Iridescence ----
+    const roughVar = microH.mul(float(0.09).mul(wSteel.add(wGold).add(wLeather)).add(float(0.055).mul(wSkin.add(wChitin).add(wWood)))).mul(near);
+    let rough = saturate(surf.x.add(roughVar).sub(scratch.mul(0.1).mul(wSteel)).add(ao.oneMinus().mul(0.22).mul(metalMask)));
+    rough = mix(rough, float(0.88), footDust.mul(0.65));
+    rough = mix(rough, float(0.11), blood);
+    rough = mix(rough, float(0.98), charAmt.mul(0.88));
+    mat.roughnessNode = clamp01Node(rough, 0.07, 0.99);
 
-    let metal = surf.y.mul(blood.mul(0.85).oneMinus()).mul(charAmt.mul(0.9).oneMinus());
+    const metal = surf.y.mul(blood.mul(0.88).oneMinus()).mul(charAmt.mul(0.92).oneMinus()).mul(footDust.mul(0.6).oneMinus());
     mat.metalnessNode = saturate(metal);
 
-    // Clearcoat: chitin/scales, polished armor sheen, wet blood
-    const baseCC = wChitin.mul(0.58).add(wSteel.mul(0.16)).add(wGold.mul(0.22));
-    const cc = max(baseCC.mul(ao), blood.mul(0.88)).mul(charAmt.mul(0.95).oneMinus());
+    // Clearcoat: glossy dragon scales/chitin, forged armor gleam, wet arterial blood
+    const baseCC = wChitin.mul(0.64).add(wSteel.mul(0.2)).add(wGold.mul(0.26));
+    const cc = max(baseCC.mul(ao), blood.mul(0.92)).mul(charAmt.mul(0.95).oneMinus());
     mat.clearcoatNode = saturate(cc);
-    mat.clearcoatRoughnessNode = mix(float(0.22), float(0.09), blood);
+    mat.clearcoatRoughnessNode = mix(float(0.2), float(0.08), blood);
 
-    // Sheen: woven cloth & animal fur/plumes catch grazing velvet light
-    const sheenAmt = wCloth.mul(0.52).add(wFur.mul(0.62)).mul(charAmt.oneMinus()).mul(blood.oneMinus());
-    mat.sheenNode = mix(base, vec3(0.95, 0.92, 0.88), 0.42).mul(sheenAmt);
-    mat.sheenRoughnessNode = mix(float(0.74), float(0.52), wFur);
+    // Subtle organic thin-film iridescence on dragon scales & glossy chitin carapaces
+    mat.iridescenceNode = wChitin.mul(0.32).mul(ao).mul(charAmt.oneMinus()).mul(blood.oneMinus());
 
-    // ---- Subsurface Scattering (skin/ears/wings), Fresnel Rim, Emissive Glow ----
-    const fres = pow(saturate(dot(normalView, positionViewDirection)).oneMinus(), 3);
+    // Grazing velvet/fiber sheen on woven cloth, capes, robes, fur & horsehair plumes
+    const sheenAmt = wCloth.mul(0.55).add(wFur.mul(0.65)).mul(charAmt.oneMinus()).mul(blood.oneMinus());
+    mat.sheenNode = mix(base, vec3(0.95, 0.91, 0.85), 0.4).mul(sheenAmt);
+    mat.sheenRoughnessNode = mix(float(0.72), float(0.48), wFur);
+
+    // ---- Subsurface Scattering (skin, ears, backlit dragon wings), Fresnel Rim & Emissive ----
+    const fres = pow(saturate(dot(normalView, positionViewDirection)).oneMinus(), 3.2);
     const viewDirW = normalize(cameraPosition.sub(positionWorld));
-    const backSun = pow(saturate(dot(viewDirW, this.sun.negate())), 2.8);
-    const sssCol = mix(vec3(0.58, 0.16, 0.06), vec3(0.16, 0.34, 0.06), S.x);
-    const sss = sssCol.mul(this.sunCol).mul(wSkin.mul(0.16).add(wLeather.mul(vc.a).mul(0.22))).mul(fres.mul(0.7).add(backSun.mul(0.65))).mul(ao);
-    const ember = vec3(1.6, 0.32, 0.04).mul(smoothstep(0.58, 0.92, charAmt)).mul(smoothstep(0.35, 0.72, gFine)).mul(0.45);
-    mat.emissiveNode = base.mul(fres).mul(this.rim).mul(ao)
+    const backSun = pow(saturate(dot(viewDirW, this.sun.negate())), 2.6);
+    const sssCol = mix(vec3(0.64, 0.16, 0.05), vec3(0.16, 0.34, 0.06), S.x);
+    const sss = sssCol.mul(this.sunCol).mul(wSkin.mul(0.2).add(wLeather.mul(vc.a).mul(0.28))).mul(fres.mul(0.65).add(backSun.mul(0.8))).mul(ao);
+    const ember = vec3(1.8, 0.34, 0.04).mul(smoothstep(0.56, 0.92, charAmt)).mul(smoothstep(0.32, 0.72, gFine)).mul(0.5);
+    mat.emissiveNode = base.mul(fres).mul(this.rim).mul(finalAO)
       .add(sss)
       .add(vc.rgb.mul(surf.z))
       .add(vec3(1, 0.52, 0.36).mul(S.z.mul(0.14)))
       .add(vec3(0.35, 0.5, 0.06).mul(S.x.mul(fres).mul(0.06)))
       .add(ember)
-      .add(team.mul(far).mul(0.03));
+      .add(team.mul(far).mul(0.025));
     return mat;
   }
 
@@ -215,7 +241,6 @@ export class Crowd {
     this.cx = camera.position.x; this.cy = camera.position.y; this.cz = camera.position.z; this.fov = Math.tan(camera.fov * Math.PI / 360) / Math.tan(0.4); this.drawn = 0;
     for (const T of this.types) for (const L of T) L.n = 0;
   }
-  // rowA is an absolute fractional row, rowB an absolute integer row blended out as blend goes 0..1
   add(type, x, y, z, yaw, rowA, rowB, blend, scale, pitch, roll, team, seed, und, char, flash, wound, shadowPad = 14) {
     const u = UNITS[type], R = Math.max(u.h, u.r * 2) * (type === 10 ? 2.4 : 1);
     this.sph.center.set(x, y + u.h * 0.5, z); this.sph.radius = R + shadowPad; if (!this.fr.intersectsSphere(this.sph)) return;
