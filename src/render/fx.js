@@ -30,12 +30,35 @@ export class Fx {
     m.outputNode = vec4(heat.mul(lit).mul(puff).mul(al), al.mul(vCol.w.oneMinus()));
     this.mesh = new THREE.Mesh(g, m); this.mesh.frustumCulled = false; this.mesh.renderOrder = 10; scene.add(this.mesh);
 
-    // missiles in flight and arrows left standing
-    const col = (geo, list) => { const c = new Float32Array(geo.attributes.position.count * 3); for (let i = 0; i < c.length / 3; i++) c.set(list(geo.attributes.position, i), i * 3); geo.setAttribute('color', new THREE.BufferAttribute(c, 3)); return geo; };
-    const shaft = new THREE.CylinderGeometry(0.02, 0.02, 1, 5); shaft.rotateX(Math.PI / 2); col(shaft, (p, i) => (p.getZ(i) > 0.2 ? [0.3, 0.32, 0.36] : p.getZ(i) < -0.2 ? [0.62, 0.55, 0.45] : [0.3, 0.2, 0.1])); const mt = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
+    // missiles in flight and arrows left standing: detailed shaft, steel broadhead tip & 3 feather fletching vanes
+    const arrowGeo = () => {
+      const P = [], N = [], C = [], I = [];
+      const add = (g, colFn) => {
+        const o = P.length / 3, p = g.attributes.position, n = g.attributes.normal;
+        for (let i = 0; i < p.count; i++) {
+          P.push(p.getX(i), p.getY(i), p.getZ(i));
+          N.push(n.getX(i), n.getY(i), n.getZ(i));
+          C.push(...colFn(p, i));
+        }
+        if (g.index) for (let i = 0; i < g.index.count; i++) I.push(g.index.getX(i) + o);
+        else for (let i = 0; i < p.count; i++) I.push(i + o);
+      };
+      const sh = new THREE.CylinderGeometry(0.014, 0.016, 0.86, 8); sh.rotateX(Math.PI / 2); sh.translate(0, 0, -0.02);
+      add(sh, () => [0.34, 0.22, 0.11]);
+      const hd = new THREE.ConeGeometry(0.036, 0.16, 4); hd.rotateX(Math.PI / 2); hd.scale(1, 0.48, 1); hd.translate(0, 0, 0.47);
+      add(hd, () => [0.68, 0.72, 0.78]);
+      for (let k = 0; k < 3; k++) {
+        const fl = new THREE.BoxGeometry(0.004, 0.048, 0.16); fl.translate(0, 0.026, -0.36); fl.rotateZ(k * Math.PI * 2 / 3);
+        add(fl, () => [0.82, 0.78, 0.68]);
+      }
+      const g2 = new THREE.BufferGeometry();
+      g2.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g2.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g2.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g2.setIndex(I);
+      return g2;
+    };
+    const shaft = arrowGeo(), mt = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.25 });
     const mk = (geo, mat, cap, sh = true) => { const o = new THREE.InstancedMesh(geo, mat, cap); o.instanceMatrix.setUsage(THREE.DynamicDrawUsage); o.count = 0; o.frustumCulled = false; o.castShadow = sh; scene.add(o); return o; };
     this.arrows = mk(shaft, mt, 3000); this.stuck = mk(shaft, mt, 2600, false); this.stuckN = 0;
-    const rock = new THREE.IcosahedronGeometry(1, 1); { const p = rock.attributes.position; for (let i = 0; i < p.count; i++) { const k = 0.85 + 0.25 * Math.sin(p.getX(i) * 5 + p.getY(i) * 7 + p.getZ(i) * 3); p.setXYZ(i, p.getX(i) * k, p.getY(i) * k, p.getZ(i) * k); } rock.computeVertexNormals(); }
+    const rock = new THREE.IcosahedronGeometry(1, 2); { const p = rock.attributes.position; for (let i = 0; i < p.count; i++) { const k = 0.84 + 0.24 * Math.sin(p.getX(i) * 5 + p.getY(i) * 7 + p.getZ(i) * 3) + 0.08 * Math.cos(p.getX(i) * 11 - p.getZ(i) * 9); p.setXYZ(i, p.getX(i) * k, p.getY(i) * k, p.getZ(i) * k); } rock.computeVertexNormals(); }
     this.stones = mk(rock, new THREE.MeshStandardMaterial({ color: '#77736b', roughness: 0.95 }), 400); const hot = new THREE.MeshBasicNodeMaterial(); hot.colorNode = vec3(6, 2.4, 0.5); this.fire = mk(new THREE.IcosahedronGeometry(1, 2), hot, 300, false); this.webs = mk(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: '#f2f2ee', roughness: 1, flatShading: true }), 300);
     const dm = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false }); const fr = pow(saturate(dot(normalView, positionViewDirection).abs()).oneMinus(), 2.4), hx = texture(noise, positionWorld.xy.add(positionWorld.z).mul(0.09).add(this.time.mul(0.05))).r;
     dm.colorNode = vec3(0.35, 0.75, 1.0).mul(fr.mul(1.5).add(smoothstep(0.53, 0.6, hx).mul(0.32)).add(0.035)); this.domes = mk(new THREE.SphereGeometry(7, 40, 20), dm, 64, false); this.domes.renderOrder = 9;
