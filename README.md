@@ -1,6 +1,8 @@
 # Battle Mesh
 
-A 3D battle sandbox for the browser. Paint armies onto a procedural valley, press Fight, and watch thousands of independent creatures sort it out. Inspired by [Battle Draw](https://neal.fun/battle-draw/).
+![Battle Mesh gameplay](docs/screenshot.png)
+
+A 3D battle sandbox for the browser. Drop armies onto a procedural valley, press Fight, and watch thousands of independent creatures sort it out. Inspired by [Battle Draw](https://neal.fun/battle-draw/).
 
 Everything you see and hear is generated in code: terrain, creatures, animation, textures, particles, sound. There are no image, model or audio files. The one bundled asset is the Marcellus typeface used for headings.
 
@@ -19,17 +21,18 @@ It uses WebGPU where the browser has it and falls back to WebGL 2. Add `?webgl` 
 
 | Input | Action |
 | --- | --- |
-| Drag | Paint units, erase, or shape the land |
-| Right drag | Orbit |
-| Shift drag or middle drag | Pan |
-| Wheel | Zoom toward the pointer |
-| WASD, Q, E | Move and turn |
+| Click | Drop 1 unit at the pointer |
+| Hold click | Stream troops continuously from that spot |
+| Drag (Erase / Land) | Erase units or shape the land |
+| Wheel / Pinch | Zoom in and out |
 | Space | Fight, pause, resume |
 | `,` and `.` | Slower, faster |
 | 1 to 4 | Faction |
-| `[` and `]` | Brush size |
-| F, C, U | Follow a unit, director camera, hide interface |
-| Touch | One finger paints, two fingers orbit, turn and zoom |
+| `[` and `]` | Spread / brush size |
+| X | Erase units |
+| U | Hide interface |
+| Backspace | Reset armies |
+| Ctrl+Z | Undo last drop |
 
 ## How it works
 

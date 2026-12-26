@@ -19,10 +19,10 @@ export const UNITS = [
 ];
 
 export const TEAMS = [
-  { key: 'crimson', name: 'Crimson', color: '#d8362a' },
-  { key: 'azure', name: 'Azure', color: '#2f7fe0' },
-  { key: 'gold', name: 'Gold', color: '#efb321' },
-  { key: 'violet', name: 'Violet', color: '#9a4fe0' },
+  { key: 'crimson', name: 'Crimson', color: '#e02b22' },
+  { key: 'azure', name: 'Azure', color: '#2478ee' },
+  { key: 'gold', name: 'Gold', color: '#f5b81d' },
+  { key: 'violet', name: 'Violet', color: '#9d46ee' },
 ];
 
 export const CLIP = { IDLE: 0, WALK: 1, RUN: 2, ATTACK: 3, SPECIAL: 4, GUARD: 5, ROOF: 6, DIE: 7, AIR: 8, RISE: 9, FLY: 10, TAUNT: 11 };

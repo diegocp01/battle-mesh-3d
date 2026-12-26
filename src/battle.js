@@ -65,4 +65,37 @@ export class Battle {
   // nearest living unit to a ground point, for the follow camera
   pick(x, z, R = 30) { let b = -1, bd = R * R; const c = this.cur; if (!c) return -1; for (let i = 0, o = 0; i < c.hi; i++, o += USTRIDE) if (c.U[o + 6] >= 0 && !(c.U[o + 8] & 64)) { const d = (c.U[o] - x) ** 2 + (c.U[o + 2] - z) ** 2 - UNITS[c.U[o + 6]].r * 3; if (d < bd) { bd = d; b = c.U[o + 11]; } } return b; }
   hotspot() { let b = -1, bv = 1.5; for (let i = 0; i < 1024; i++) if (this.heat[i] > bv) { bv = this.heat[i]; b = i; } return b < 0 ? null : { x: (b % 32 + 0.5) * 12.5 - 200, z: ((b / 32 | 0) + 0.5) * 12.5 - 200 }; }
+  // Dramatic staging / establishing focal points across deployed armies & bridge for Director mode before combat
+  showcase(step = 0) {
+    const c = this.cur;
+    if (!c) return null;
+    // Collect centroids per faction + interesting large hero units (elephants, dragons, giants, cavalry, legions)
+    const sx = [0, 0, 0, 0], sz = [0, 0, 0, 0], sn = [0, 0, 0, 0], heroes = [];
+    for (let i = 0, o = 0; i < c.hi; i++, o += USTRIDE) {
+      const t = c.U[o + 6];
+      if (t < 0 || (c.U[o + 8] & 64)) continue;
+      const tm = c.U[o + 7] | 0;
+      sx[tm] += c.U[o]; sz[tm] += c.U[o + 2]; sn[tm]++;
+      if ((t === T.ELEPHANT || t === T.DRAGON || t === T.GIANT || t === T.CAVALRY || t === T.WIZARD) && heroes.length < 24 && (i % 3 === 0 || t === T.DRAGON || t === T.GIANT)) {
+        heroes.push({ x: c.U[o], z: c.U[o + 2], t });
+      }
+    }
+    const shots = [];
+    const b = this.world.bridge;
+    if (b) shots.push({ x: b.x, z: b.z + 6, dist: 34, pitch: 0.16, yaw: 0.52 });
+    for (let tm = 0; tm < 4; tm++) {
+      if (sn[tm] > 0) {
+        const cx = sx[tm] / sn[tm], cz = sz[tm] / sn[tm];
+        shots.push({ x: cx, z: cz, dist: 24 + (tm % 2) * 8, pitch: 0.14 + (tm % 2) * 0.05, yaw: 0.45 + tm * 1.4 });
+      }
+    }
+    if (heroes.length) {
+      const h = heroes[step % heroes.length];
+      shots.push({ x: h.x, z: h.z, dist: h.t === T.DRAGON ? 26 : h.t === T.GIANT || h.t === T.ELEPHANT ? 20 : 15, pitch: 0.13, yaw: 0.65 + (step * 0.9) });
+    }
+    // Grand valley vista framing both armies
+    const tot = sn[0] + sn[1] + sn[2] + sn[3];
+    if (tot > 0) shots.push({ x: (sx[0] + sx[1] + sx[2] + sx[3]) / tot, z: (sz[0] + sz[1] + sz[2] + sz[3]) / tot, dist: 76, pitch: 0.26, yaw: 0.72 + (step % 3) * 0.4 });
+    return shots.length ? shots[step % shots.length] : null;
+  }
 }

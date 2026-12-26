@@ -1,4 +1,4 @@
-// The battlefield: height field, paint mask, trees, rocks and the bridge.
+// The battlefield: height field, paint mask, trees and rocks.
 // Both the worker and the renderer own a copy and apply the same ordered edits, so they never drift.
 import { makeNoise, mulberry, clamp, lerp, smooth } from './noise.js';
 
@@ -23,12 +23,11 @@ export class World {
     this.seed = seed;
     this.n = makeNoise(seed);
     const r = mulberry(seed * 977 + 5);
-    this.riv = { a: 20 + r() * 14, b: 8 + r() * 9, p: r() * 6.28, q: r() * 6.28, o: (r() - 0.5) * 16 };
-    this.fords = [-104 + r() * 26, 82 + r() * 30];
-    this.lake = { x: (r() < 0.5 ? -1 : 1) * (115 + r() * 20), z: -112 + r() * 14, r: 24 + r() * 8 };
+    this.riv = { a: 0, b: 0, p: 0, q: 0, o: 0 };
+    this.fords = [];
+    this.lake = null;
     this.mask.fill(0);
-    const bx = -8 + r() * 16, bz = this.riverZ(bx);
-    this.bridge = { x: bx, z: bz, half: 19, w: 3.6, base: 2.1, rise: 2.0 };
+    this.bridge = null;
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) this.height[j * N + i] = this.base(i * STEP - HALF, j * STEP - HALF);
     this.treeX = []; this.treeZ = []; this.treeS = []; this.treeK = []; this.treeOn = [];
     this.rockX = []; this.rockZ = []; this.rockS = []; this.rockOn = [];
@@ -37,29 +36,20 @@ export class World {
     this.scatter(r);
   }
 
-  riverZ(x) { const v = this.riv; return v.o + v.a * Math.sin(x * 0.0125 + v.p) + v.b * Math.sin(x * 0.031 + v.q); }
+  riverZ() { return 0; }
 
   base(x, z) {
     const { fbm, ridged } = this.n, d = Math.max(Math.abs(x), Math.abs(z)), rad = Math.hypot(x, z);
-    let h = 3.6 + fbm(x * 0.011, z * 0.011, 4) * 6 + fbm(x * 0.05, z * 0.05, 3) * 0.9;
+    // All-land sunlit valley floor with gentle rolling topography in the arena, framed by hills and alpine peaks
+    let h = 4.2 + fbm(x * 0.01, z * 0.01, 4) * 5.2 + fbm(x * 0.045, z * 0.045, 3) * 0.75;
+    const arenaOpen = smooth(45, 145, rad);
     const hill = smooth(0.08, 0.62, fbm(x * 0.0072 + 31.7, z * 0.0072 - 12.3, 3) + 0.12);
-    h += hill * 24;
-    const rz = this.riverZ(x), dr = Math.abs(z - rz);
-    // foothills and then mountains beyond the arena, parted where the river leaves the valley
-    const gap = lerp(0.12, 1, smooth(40, 330, dr));
-    h += smooth(196, 330, d) * 26 * gap * (0.7 + fbm(x * 0.01, z * 0.01, 3));
+    h += hill * (5.5 + 18.5 * arenaOpen);
+    // Foothills and surrounding mountain peaks beyond the arena
+    h += smooth(196, 330, d) * 28 * (0.72 + fbm(x * 0.01, z * 0.01, 3));
     const m = smooth(330, 1300, rad);
-    if (m > 0) h += m * gap * (20 + 330 * Math.pow(ridged(x * 0.0021 + 3.1, z * 0.0021 + 8.7, 4), 1.5));
-    h = Math.max(h, 1.15);
-    const lk = this.lake, dl = Math.hypot(x - lk.x, (z - lk.z) * 1.25) + fbm(x * 0.05, z * 0.05, 2) * 9;
-    h = lerp(-2.6, h, smooth(lk.r * 0.45, lk.r * 1.5, dl));
-    const wob = fbm(x * 0.03 + 9, z * 0.03, 3) * 7;
-    let bed = -3.1;
-    for (const f of this.fords) bed = lerp(-0.32, bed, smooth(8, 24, Math.abs(x - f)));
-    h = lerp(bed, h, smooth(6 + Math.max(0, rad - 300) * 0.02, 32 + Math.max(0, rad - 260) * 0.12, dr + wob * smooth(4, 20, dr)));
-    const b = this.bridge, bdx = Math.abs(x - b.x), bdz = Math.abs(z - b.z);
-    if (bdx < 14 && bdz < 40) h = lerp(b.base, h, Math.max(smooth(5, 14, bdx), smooth(26, 40, bdz), 1 - smooth(13, 19, bdz)));
-    return h;
+    if (m > 0) h += m * (22 + 330 * Math.pow(ridged(x * 0.0021 + 3.1, z * 0.0021 + 8.7, 4), 1.5));
+    return Math.max(h, 2.4);
   }
 
   // Bilinear terrain height
@@ -70,7 +60,9 @@ export class World {
   }
 
   deck(x, z) {
-    const b = this.bridge, dz = z - b.z;
+    const b = this.bridge;
+    if (!b) return -1e9;
+    const dz = z - b.z;
     if (Math.abs(x - b.x) > b.w || Math.abs(dz) > b.half) return -1e9;
     const t = dz / b.half;
     return b.base + b.rise * (1 - t * t) + 0.12;
@@ -128,19 +120,19 @@ export class World {
       if (h < 1.0 || this.slope(x, z) > 0.62) continue;
       let f = fbm(x * 0.014 + 50, z * 0.014 + 20, 3) * 2.1 - 0.28;
       f = Math.max(f, smooth(178, 215, d) * 0.8);
-      // keep two broad meadows open for armies
-      f -= 1.3 * (1 - smooth(55, 105, Math.hypot(x, z)));
-      f = Math.max(f, 0.012);
+      // keep a broad open valley plain for large land battles, with wooded flanks and hills
+      f -= 1.45 * (1 - smooth(68, 122, Math.hypot(x, z)));
+      f = Math.max(f, 0.008);
       if (pick > f) continue;
       const kind = h > 13 || fbm(x * 0.01 - 9, z * 0.01, 2) > 0.02 ? TREE.PINE : size < 0.28 ? TREE.BIRCH : TREE.OAK;
       if (this.treeNear(x, z, 3.3) < 0) this.addTree(x, z, 0.75 + size * 0.65, r() < 0.16 ? TREE.BUSH : kind);
     }
     for (let t = 0; t < 1500; t++) {
       const x = (r() - 0.5) * (SIZE - 12), z = (r() - 0.5) * (SIZE - 12), h = this.h(x, z), sl = this.slope(x, z), a = r(), s = r();
-      const near = Math.abs(z - this.riverZ(x)) < 22;
-      const pr = near ? 0.24 : sl > 0.4 ? 0.3 : 0.035;
-      if (a > pr || h < -1.3 || Math.abs(x - this.bridge.x) < 9 && Math.abs(z - this.bridge.z) < 40) continue;
-      this.addRock(x, z, near ? 0.35 + s * 0.9 : 0.4 + s * s * 2.6);
+      const rad = Math.hypot(x, z);
+      const pr = rad < 62 ? 0.004 : sl > 0.3 ? 0.32 : 0.04;
+      if (a > pr || h < 0.5) continue;
+      this.addRock(x, z, 0.45 + s * s * 2.5);
     }
   }
 

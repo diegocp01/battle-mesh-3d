@@ -121,6 +121,21 @@ export class Fx {
   }
   setDomes(list) { this.domes.count = Math.min(64, list.length / 3); this.domes.visible = this.domes.count > 0; for (let i = 0; i < this.domes.count; i++) this.domes.setMatrixAt(i, this.M.makeTranslation(list[i * 3], list[i * 3 + 1], list[i * 3 + 2])); if (this.domes.count) this.domes.instanceMatrix.needsUpdate = true; }
   begin(simTime, cam) { this.now = simTime; this.time.value = simTime; this.cam = cam.position; }
+  // Subtle sunlit atmospheric dust motes & valley haze wisps around low cinematic camera shots
+  ambient(dt, cam, sky) {
+    if (this.quality < 0.7 || dt <= 0) return;
+    const h = cam.position.y - this.w.h(cam.position.x, cam.position.z);
+    if (h > 36) return;
+    this.moteAcc = (this.moteAcc || 0) + dt * (this.quality * 16);
+    const sc = sky.u.sun.value;
+    while (this.moteAcc >= 1) {
+      this.moteAcc -= 1;
+      const a = R() * TAU, rad = 3 + R() * 24;
+      const mx = cam.position.x + Math.cos(a) * rad, mz = cam.position.z + Math.sin(a) * rad;
+      const my = Math.max(0.4, this.w.h(mx, mz)) + 0.4 + R() * 9;
+      this.emit(mx, my, mz, 0.6 + (R() - 0.5) * 0.5, 0.08 + (R() - 0.5) * 0.14, 0.25 + (R() - 0.5) * 0.5, 2.8 + R() * 2.4, sc.r * 1.4, sc.g * 1.25, sc.b * 0.95, 0.75, 0.035 + R() * 0.04, 0.055 + R() * 0.05, 0.02);
+    }
+  }
   end(dt) { this.flash.intensity *= Math.exp(-dt * 9); if (this.flash.intensity < 1) this.flash.intensity = 0; this.stuck.visible = this.stuck.count > 0; if (this.hi >= 0) { if (this.ib.updateRanges.length > 40) { this.ib.clearUpdateRanges(); this.ib.addUpdateRange(0, CAP * 16); } else this.ib.addUpdateRange(this.lo * 16, (this.hi - this.lo + 1) * 16); this.ib.needsUpdate = true; this.lo = 1e9; this.hi = -1; } }
   clear() { this.stuckN = 0; this.stuck.count = 0; for (let i = 0; i < CAP; i++) this.arr[i * 16 + 3] = -1e6; this.lo = 0; this.hi = CAP - 1; }
 }

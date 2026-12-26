@@ -139,18 +139,18 @@ export const legion = {
     }
 
     // Pleated red Roman tunic skirt + studded cingulum belt + clean non-clipping leather pteruges
-    skirt(k, 1.0, 0.61, 0.168, 0.236, '#c9c9c9', { team: 0.95, pleats: 12, pleatAmp: 0.028 });
-    k.tube([{ p: [0, 0.96, 0.005], r: [0.178, 0.14] }, { p: [0, 1.03, 0.005], r: [0.174, 0.136] }], { b: 'hips', c: DARK_LEATHER, mat: MAT.LEATHER, rough: 0.58, seg: 12, capA: false, capB: false, max: 1 });
+    skirt(k, 1.0, 0.61, 0.18, 0.244, '#c9c9c9', { team: 0.95, pleats: 12, pleatAmp: 0.025 });
+    k.tube([{ p: [0, 0.96, 0.005], r: [0.186, 0.146] }, { p: [0, 1.03, 0.005], r: [0.182, 0.142] }], { b: 'hips', c: DARK_LEATHER, mat: MAT.LEATHER, rough: 0.58, seg: 12, capA: false, capB: false, max: 1 });
     // Embossed brass belt plates & buckle
     for (let i = 0; i < 10; i++) {
       const a = i / 10 * TAU;
-      k.box('hips', [S(a) * 0.18, 0.995, 0.005 + C(a) * 0.142], [0.042, 0.044, 0.012], GOLD, { rot: [0, a, 0], ...BR, max: 0 });
+      k.box('hips', [S(a) * 0.188, 0.995, 0.005 + C(a) * 0.148], [0.042, 0.044, 0.012], GOLD, { rot: [0, a, 0], ...BR, max: 0 });
     }
     // 12 sculpted leather pteruges cleanly outside skirt radius with brass lunula tips (ZERO z-fighting or thigh clip!)
     for (let i = 0; i < 12; i++) {
       const a = (i + 0.5) / 12 * TAU, sa = S(a), ca = C(a);
-      k.box('hips', [sa * 0.222, 0.825, 0.005 + ca * 0.198], [0.044, 0.25, 0.015], LEATHER, { rot: [-0.22, a, 0], mat: MAT.LEATHER, rough: 0.65, max: 0 });
-      k.ball('hips', [sa * 0.246, 0.705, 0.005 + ca * 0.224], [0.018, 0.018, 0.01], GOLD, { ...BR, seg: 6, max: 0 });
+      k.box('hips', [sa * 0.23, 0.825, 0.005 + ca * 0.204], [0.044, 0.25, 0.015], LEATHER, { rot: [-0.22, a, 0], mat: MAT.LEATHER, rough: 0.65, max: 0 });
+      k.ball('hips', [sa * 0.254, 0.705, 0.005 + ca * 0.23], [0.018, 0.018, 0.01], GOLD, { ...BR, seg: 6, max: 0 });
     }
     // Gladius scabbard hanging at right hip
     k.tube([
@@ -215,7 +215,7 @@ export const legion = {
     P.k('pilum', 0.001);
     if (humanCommon(P, clip, t)) {
       if (clip === CLIP.DIE || clip === CLIP.AIR || clip === CLIP.RISE) { const q = seg(t, 0, 0.7); P.m('shield', 0.25 * q, -0.1, 0.1 - 0.02 * q); P.r('shield', 0.1, 1.2 - 1.2 * q, 0.5 * q); return; }
-      const run = clip === CLIP.RUN; arm(P, 'R', run ? s * 0.7 - 0.2 : s * 0.35, 0.12, run ? -1.2 : -0.5); arm(P, 'L', -0.45 - s * 0.08, 0.22, -0.85); P.m('shield', 0.05, s * 0.02, 0.14); P.r('shield', 0.05, 1.05, 0); return;
+      const run = clip === CLIP.RUN; arm(P, 'R', run ? s * 0.7 - 0.2 : s * 0.35, 0.12, run ? -1.2 : -0.5); arm(P, 'L', -0.4 - s * 0.08, 0.1, -0.96); P.m('shield', 0.095, s * 0.02, 0.17); P.r('shield', 0.05, 1.05, 0); return;
     }
     const front = (y = 0, z = 0.42) => { P.m('shield', -0.3, y, z); P.r('shield', 0, 0.12, 0); arm(P, 'L', -0.75, 0.1, -1.0); };
     if (clip === CLIP.GUARD) { legs(P, t, 0.32, 0.5, { bend: 0.28 }); P.m('hips', 0, -0.07, 0); P.r('hips', 0, -0.35); P.r('torso', 0.12, 0.3); front(-0.02); arm(P, 'R', 0.35, 0.25, -1.65); P.r('handR', 0.15); P.r('head', -0.06, 0.1); }

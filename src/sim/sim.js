@@ -700,7 +700,7 @@ export function createSim(seed = 7) {
       const c = w.cell(X[i], Z[i]), L = w.treeCells[c], R = w.rockCells[c];
       if (u.r < 1.2 && L) for (const q of L) if (w.treeOn[q] && w.treeK[q] !== 3) push(i, w.treeX[q], w.treeZ[q], 0.35 * w.treeS[q] + u.r);
       if (R) for (const q of R) if (w.rockOn[q] && w.rockS[q] > 0.8) push(i, w.rockX[q], w.rockZ[q], w.rockS[q] * 0.75 + u.r * 0.7);
-      const b = w.bridge; if (Math.abs(Z[i] - b.z) < b.half - 2 && w.deck(X[i], Z[i]) > -1e8) X[i] = clamp(X[i], b.x - b.w + u.r * 0.6 + 0.3, b.x + b.w - u.r * 0.6 - 0.3);
+      const b = w.bridge; if (b && Math.abs(Z[i] - b.z) < b.half - 2 && w.deck(X[i], Z[i]) > -1e8) X[i] = clamp(X[i], b.x - b.w + u.r * 0.6 + 0.3, b.x + b.w - u.r * 0.6 - 0.3);
     }
     X[i] = clamp(X[i], -LIMIT, LIMIT); Z[i] = clamp(Z[i], -LIMIT, LIMIT);
     const g = w.ground(X[i], Z[i]), base = Math.max(g, -u.h * (t === T.GIANT ? 0.45 : 0.62));
@@ -838,9 +838,46 @@ export function createSim(seed = 7) {
     tally(); return out.length;
   }
 
+  function drop(c) {
+    const u = UNITS[c.type], g = Math.max(u.r * 1.4, u.gap * (c.gap || 1)), out = [];
+    const want = Math.max(1, c.n || 1), maxR = Math.max(c.r || 12, g * 4);
+    grids();
+    const free1 = (x, z, r) => gather(x, z, r, 0, null) === 0;
+    const minSep = Math.max(0.05, g * 0.62 - u.r);
+    const put = (x, z) => {
+      if (Math.abs(x) > LIMIT || Math.abs(z) > LIMIT) return false;
+      if (c.type !== T.DRAGON && w.ground(x, z) < -1.0) return false;
+      if (w.treeNear(x, z, u.r + 0.3) >= 0 && u.r < 1.2) return false;
+      const i = spawn(c.type, c.team, x, z, c.yaw ?? (z > w.riverZ(x) ? Math.PI : 0), c.stroke);
+      if (i >= 0) {
+        out.push(i);
+        if (fighting) { STUN[i] = 0.25; if (c.type === T.DRAGON) { ALT[i] = 16; MODE[i] = 0; } emit(EV.RISE, X[i], Y[i], Z[i], c.type, c.team, 1); }
+        return true;
+      }
+      return false;
+    };
+    const baseAng = (c.seq || 0) * 2.3999632;
+    for (let k = 0; k < want; k++) {
+      let placed = false;
+      if (k === 0 && c.exact && free1(c.x, c.z, minSep * 0.7)) placed = put(c.x, c.z);
+      for (let step = 0; !placed && step < 96; step++) {
+        const idx = step + k;
+        const rad = idx === 0 ? 0 : Math.sqrt(idx) * g * 0.62;
+        if (rad > maxR) break;
+        const a = baseAng + idx * 2.3999632;
+        const px = c.x + Math.cos(a) * rad, pz = c.z + Math.sin(a) * rad;
+        if (free1(px, pz, minSep)) placed = put(px, pz);
+      }
+      if (placed) grids();
+    }
+    if (out.length) { formSquads(out); for (const q of squads) if (q && q.stroke === c.stroke) q.t = 0; tally(); }
+    return out.length;
+  }
+
   function cmd(c) {
     switch (c.c) {
       case 'paint': return paint(c);
+      case 'drop': return drop(c);
       case 'erase': { grids(); const n = gather(c.x, c.z, c.r, 0, null), L = hits.slice(0, n); for (const i of L) { STATE[i] = EMPTY; free.push(i); alive--; } for (const o of flyers) if (STATE[o] === ALIVE && Math.hypot(X[o] - c.x, Z[o] - c.z) < c.r) { STATE[o] = EMPTY; free.push(o); alive--; } tally(); break; }
       case 'undo': for (let i = 0; i < hi; i++) if (STATE[i] === ALIVE && STROKE[i] === c.stroke) { release(i); alive--; } tally(); break;
       case 'edit': w.edit(c.e); costDirty = true; break;

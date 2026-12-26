@@ -4,7 +4,7 @@ import { Crowd, FRAMES, rowOf } from '../render/crowd.js';
 import { Sky, noiseTexture } from '../render/sky.js';
 import { UNITS } from '../shared/units.js';
 const q = new URLSearchParams(location.search), renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: !q.has('gpu') });
-await renderer.init(); renderer.setSize(innerWidth, innerHeight); renderer.shadowMap.enabled = true; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05; document.body.append(renderer.domElement);
+await renderer.init(); renderer.setSize(innerWidth, innerHeight); renderer.shadowMap.enabled = true; renderer.toneMapping = THREE.AgXToneMapping; renderer.toneMappingExposure = 1.05; document.body.append(renderer.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color('#9db0c2'); const cam = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.1, 500);
 const sky = new Sky(scene, renderer, noiseTexture()); sky.set('Noon', true); sky.update(0, 0, new THREE.Vector3(), 28); sky.mesh.visible = false; scene.fogNode = null;
 scene.remove(sky.light, sky.light.target, sky.hemi);
