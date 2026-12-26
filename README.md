@@ -23,6 +23,8 @@ It uses WebGPU where the browser has it and falls back to WebGL 2. Add `?webgl` 
 | --- | --- |
 | Click | Drop 1 unit at the pointer |
 | Hold click | Stream troops continuously from that spot |
+| `L` (Line) + Drag | Deploy a battle rank across the terrain (Spread sets row depth) |
+| `R` (Rally) + Click | Plant or remove a faction rally banner |
 | Drag (Erase / Land) | Erase units or shape the land |
 | Wheel / Pinch | Zoom in and out |
 | Space | Pause or resume |
@@ -34,12 +36,16 @@ It uses WebGPU where the browser has it and falls back to WebGL 2. Add `?webgl` 
 | Backspace | Reset armies |
 | Ctrl+Z | Undo last drop |
 
+## Units
+
+15 procedural unit types across 4 factions: **Legionaries**, **Archers**, **Cavalry**, **War Elephants**, **Giant Ants**, **Giant Spiders**, **Wolves**, **Gorillas**, **Giants**, **Zombies**, **Dragons**, **Wizards**, **Catapults** (blazing pitch artillery), **Ballistas** (heavy armor-piercing siege bolts), and **Standards** (golden eagle banner-bearers rallying nearby allies).
+
 ## How it works
 
-- `src/sim/` runs in a Web Worker at 30 Hz: flat typed arrays, three uniform grids for neighbour queries, one flow field per faction, and a separate brain for each of the twelve unit types.
-- `src/battle.js` interpolates the snapshots and hands them to the renderer.
+- `src/sim/` runs in a Web Worker at 30 Hz: flat typed arrays, three uniform grids for neighbour queries, one flow field per faction (steered by optional rally banners), and a separate brain for each of the fifteen unit types.
+- `src/battle.js` interpolates the snapshots, tracks per-unit-type/fire/blast stats, and hands frames to the renderer.
 - `src/render/crowd.js` draws every unit with instancing. Skeletal poses are baked once into a texture and blended in the vertex shader, with three levels of detail per creature.
-- `src/render/` also holds the terrain, water, GPU grass, sky, trees and particles, all written in TSL so one source compiles for both WebGPU and WebGL.
+- `src/render/` also holds the terrain, shockwaves, heat distortion, arterial blood stains, GPU grass, sky, destructible trees, Roman valley landmarks and volumetric particles, all written in TSL so one source compiles for both WebGPU and WebGL.
 - `src/shared/` is the world and unit data that the worker and the page both use. Terrain edits are deterministic, so only the edit is sent.
 
 Sizes are roughly true to life, with one cheat: ants are 40 cm long, because real ones would be invisible. The simulation holds up to 14,000 units.

@@ -9,6 +9,12 @@ export class Terrain {
     this.w = world; this.scene = scene;
     this.hd = new Uint16Array(N * N); this.htex = new THREE.DataTexture(this.hd, N, N, THREE.RedFormat, THREE.HalfFloatType); this.htex.minFilter = this.htex.magFilter = THREE.LinearFilter;
     this.mtex = new THREE.DataTexture(new Uint8Array(world.mask), MASK, MASK, THREE.RGBAFormat); this.mtex.minFilter = this.mtex.magFilter = THREE.LinearFilter;
+    this.btex = new THREE.DataTexture(new Uint8Array(world.blood), MASK, MASK, THREE.RedFormat); this.btex.minFilter = this.btex.magFilter = THREE.LinearFilter;
+    this.heatData = new Uint8Array(32 * 32 * 4);
+    this.heatTex = new THREE.DataTexture(this.heatData, 32, 32, THREE.RGBAFormat); this.heatTex.minFilter = this.heatTex.magFilter = THREE.LinearFilter;
+    this.blasts = Array.from({ length: 8 }, () => uniform(new THREE.Vector4(0, 0, 1, 0)));
+    this.blastMeta = Array.from({ length: 8 }, () => ({ x: 0, z: 0, r: 1, maxR: 1, str: 0, age: 0, dur: 1 }));
+    this.blastCursor = 0;
     this.time = uniform(0); this.wind = uniform(new THREE.Vector2(1, 0.4)); this.center = uniform(new THREE.Vector2()); this.brush = uniform(new THREE.Vector4(0, 0, 0, 0)); this.brushCol = uniform(new THREE.Color('#fff')); this.grassFade = uniform(1); this.lawnOn = uniform(0);
     const U = sky.u;
     this.huv = (p) => p.add(HALF).div(STEP).add(0.5).div(N); this.muv = (p) => p.add(HALF).div(SIZE);
@@ -72,20 +78,31 @@ export class Terrain {
     const snowCov = snowM.mul(smoothstep(0.36, 0.64, up.add(n2.r.sub(0.5).mul(0.18))));
     col = mix(col, mix(vec3(0.64, 0.72, 0.84), vec3(0.82, 0.86, 0.92), smoothstep(0.3, 0.75, n3.r)), snowCov);
 
-    // Battle scorch & molten basalt lava
+    // Battle scorch, molten basalt lava, persistent arterial blood stains & smoke ground shadows
     const scorch = smoothstep(0.1, 0.74, m.r.mul(inside).add(n2.r.sub(0.5).mul(0.3).mul(m.r)));
     col = mix(col, vec3(0.014, 0.012, 0.01).mul(n3.r.add(0.55)), scorch.mul(0.94));
     const lm = smoothstep(0.24, 0.42, m.b.mul(inside).add(n1.r.sub(0.5).mul(0.16))), fl = vec2(this.time.mul(0.012), this.time.mul(0.007));
     const crack = nz(xz.add(n1.ba.mul(3)), 0.021).r.mul(0.75).add(texture(noise, xz.mul(0.062).add(fl)).r.mul(0.25)), seam = smoothstep(0.035, 0.004, crack.sub(0.5).abs()), glow = seam.add(smoothstep(0.09, 0.0, crack.sub(0.5).abs()).mul(0.42));
     col = mix(col, vec3(0.022, 0.016, 0.014), lm);
-    const embers = scorch.mul(smoothstep(0.62, 0.7, n3.g)).mul(sin(this.time.mul(2).add(n2.r.mul(30))).mul(0.5).add(0.5)).mul(smoothstep(0.75, 1, m.r)).mul(0.5);
+    const embers = scorch.mul(smoothstep(0.58, 0.72, n3.g.mul(0.75).add(n4.g.mul(0.25)))).mul(sin(this.time.mul(2.4).add(n2.r.mul(30))).mul(0.45).add(0.55)).mul(smoothstep(0.55, 0.96, m.r)).mul(0.65);
+
+    const bloodRaw = texture(this.btex, this.muv(xz)).r.mul(inside);
+    const bloodNoise = n2.r.mul(0.55).add(n3.r.mul(0.45));
+    const blood = smoothstep(0.06, 0.5, bloodRaw.mul(bloodNoise.mul(0.9).add(0.5))).mul(smoothstep(0.01, 0.08, bloodRaw)).mul(lm.oneMinus()).mul(scorch.mul(0.7).oneMinus());
+    const bloodCol = mix(vec3(0.058, 0.004, 0.003), vec3(0.112, 0.008, 0.007), n3.r);
+    col = mix(col, bloodCol, blood.mul(0.92));
+
+    const heatUV = xz.add(200).div(400);
+    const inHeat = smoothstep(200, 186, max(xz.x.abs(), xz.y.abs()));
+    const smokeShadow = texture(this.heatTex, heatUV.saturate()).r.mul(inHeat).mul(0.18);
+    col = col.mul(smokeShadow.oneMinus());
 
     // Brush indicator ring
     const bd = xz.distance(this.brush.xy), br = this.brush.z, ringW = max(br.mul(0.02), 0.09), ring = smoothstep(ringW, 0, bd.sub(br).abs()).add(smoothstep(br, 0, bd).mul(0.1).mul(smoothstep(br.add(0.01), br, bd))).mul(this.brush.w);
     mat.colorNode = mix(col, this.brushCol, ring.saturate().mul(0.6));
-    mat.emissiveNode = mix(vec3(1.2, 0.1, 0.0), vec3(4.2, 1.2, 0.08), seam).mul(glow).mul(lm).add(vec3(1.8, 0.32, 0.04).mul(embers)).add(this.brushCol.mul(ring).mul(0.35));
+    mat.emissiveNode = mix(vec3(1.2, 0.1, 0.0), vec3(4.2, 1.2, 0.08), seam).mul(glow).mul(lm).add(vec3(1.9, 0.36, 0.04).mul(embers)).add(this.brushCol.mul(ring).mul(0.35));
 
-    // Photorealistic biome roughness: matte grass, glossy wet mud puddles, gleaming shingle shore, mineral granite, sparkling snow
+    // Photorealistic biome roughness: matte grass, glossy wet mud puddles & blood, gleaming shingle shore, mineral granite, sparkling snow
     const rockGlint = rockSlope.mul(smoothstep(0.42, 0.82, rockN)).mul(0.28);
     const snowSparkle = snowCov.mul(smoothstep(0.72, 0.92, n4.g)).mul(0.48);
     let tRough = float(0.94).sub(rockGlint);
@@ -93,17 +110,18 @@ export class Terrain {
     tRough = mix(tRough, float(0.18), wet);
     tRough = mix(tRough, float(0.72).sub(snowSparkle), snowCov);
     tRough = mix(tRough, float(0.97), scorch.mul(0.85));
+    tRough = mix(tRough, float(0.14), blood.mul(0.92));
     mat.roughnessNode = max(float(0.12), tRough);
     mat.metalnessNode = float(0);
 
-    // Sharp 3-tier micro-normal detail (flattens naturally across wet puddles!)
+    // Sharp 3-tier micro-normal detail (flattens naturally across wet puddles & glossy blood pools!)
     const camDist = P.distance(cameraPosition);
     const detailFade = smoothstep(260, 24, camDist), microFade = smoothstep(65, 5, camDist);
     const bump = n2.ba.sub(0.5).mul(0.95)
       .add(n3.ba.sub(0.5).mul(0.8))
       .add(n4.ba.sub(0.5).mul(0.72).mul(microFade))
       .mul(mix(float(0.68), 1.85, max(rockSlope, max(shore.mul(0.85), trample.mul(0.6).add(lm.mul(0.9))))))
-      .mul(puddle.mul(0.85).oneMinus())
+      .mul(max(puddle.mul(0.85), blood.mul(0.42)).oneMinus())
       .mul(detailFade);
     mat.normalNode = transformNormalToView(normalize(vec3(normalGeometry.x.sub(bump.x), normalGeometry.y, normalGeometry.z.sub(bump.y))));
 
@@ -190,15 +208,47 @@ export class Terrain {
     const mat = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide }); mat.name = 'grass';
     const gi = attribute('gi', 'vec4'), t = attribute('tip', 'float'), aN = attribute('aNorm', 'vec3');
     const base = gi.xy.add(floor(this.center.sub(gi.xy).div(L).add(0.5)).mul(L)), y = texture(this.htex, this.huv(base)).level(0).r, mk = texture(this.mtex, this.muv(base)).level(0);
+    const heatUV = base.add(200).div(400), inHeat = smoothstep(200, 186, max(base.x.abs(), base.y.abs()));
+    const heat = texture(this.heatTex, heatUV.saturate()).level(0).mul(inHeat);
+    const tramp = saturate(mk.g.mul(1.15).add(heat.g.mul(0.9)));
     const e = 1.6, sl = vec2(texture(this.htex, this.huv(base.add(vec2(e, 0)))).level(0).r.sub(y), texture(this.htex, this.huv(base.add(vec2(0, e)))).level(0).r.sub(y)).length();
     const patch = texture(noise, base.mul(0.021)).level(0).r, d = base.distance(this.center);
-    const keep = smoothstep(L * 0.5, L * (far ? 0.3 : 0.38), d).mul(far ? smoothstep(9, 15, d).mul(this.lawnOn).add(this.lawnOn.oneMinus()) : this.lawnOn).mul(smoothstep(0.75, 1.5, y)).mul(smoothstep(1.05, 0.7, sl)).mul(mk.r.mul(3).saturate().oneMinus()).mul(mk.b.mul(4).saturate().oneMinus()).mul(mk.g.mul(1.35).saturate().oneMinus()).mul(smoothstep(0.9, 0.3, mk.a)).mul(this.grassFade);
+    const keep = smoothstep(L * 0.5, L * (far ? 0.3 : 0.38), d).mul(far ? smoothstep(9, 15, d).mul(this.lawnOn).add(this.lawnOn.oneMinus()) : this.lawnOn).mul(smoothstep(0.75, 1.5, y)).mul(smoothstep(1.05, 0.7, sl)).mul(mk.r.mul(3).saturate().oneMinus()).mul(mk.b.mul(4).saturate().oneMinus()).mul(mk.g.mul(1.25).saturate().mul(0.82).oneMinus()).mul(smoothstep(0.9, 0.3, mk.a)).mul(this.grassFade);
     const ht = keep.mul(gi.z.mul(0.8).add(0.52)).mul(smoothstep(0.22, 0.72, patch).mul(0.9).add(0.55));
     const gust = texture(noise, base.mul(0.012).sub(this.wind.mul(this.time.mul(0.045)))).level(0).r.sub(0.35).mul(1.3), ang = gi.w.mul(6.28), ca = cos(ang), sa = sin(ang), q = positionGeometry;
-    const wv = this.wind.mul(gust.add(sin(this.time.mul(2.6).add(gi.w.mul(20))).mul(0.12))).mul(t.mul(t)).mul(0.18);
-    mat.positionNode = vec3(base.x.add(q.x.mul(ca).sub(q.z.mul(sa)).mul(keep.mul(0.6).add(0.4)).mul(1.15)).add(wv.x.mul(ht)), y.add(q.y.mul(ht)).sub(keep.oneMinus().mul(0.12)), base.y.add(q.x.mul(sa).add(q.z.mul(ca)).mul(keep.mul(0.6).add(0.4)).mul(1.15)).add(wv.y.mul(ht)));
-    const rotN = normalize(vec3(aN.x.mul(ca).sub(aN.z.mul(sa)), aN.y, aN.x.mul(sa).add(aN.z.mul(ca))));
-    mat.normalNode = transformNormalToView(rotN);
+    const t2 = t.mul(t);
+    const wv = this.wind.mul(gust.add(sin(this.time.mul(2.6).add(gi.w.mul(20))).mul(0.12))).mul(t2).mul(0.18);
+    // Radial shockwave push-down from all 8 dynamic blast rings + army trample parting/flattening
+    let bpx = float(0), bpz = float(0), bdn = float(0);
+    for (let i = 0; i < 8; i++) {
+      const b = this.blasts[i];
+      const dv = base.sub(b.xy);
+      const dist = max(dv.length(), float(0.05));
+      const dir = dv.div(dist);
+      const br = max(b.z, float(0.25));
+      const ring = smoothstep(br.mul(0.65), float(0), dist.sub(br).abs()).add(smoothstep(br, float(0), dist).mul(0.45));
+      const f = ring.mul(b.w);
+      bpx = bpx.add(dir.x.mul(f));
+      bpz = bpz.add(dir.y.mul(f));
+      bdn = bdn.add(f);
+    }
+    const bVec = vec2(bpx, bpz);
+    const bLen = bVec.length();
+    const bPush = bVec.mul(min(bLen, float(1.6)).div(max(bLen, float(0.001))));
+    const bFlat = min(bdn.mul(0.75), float(0.9));
+    const push = bPush.mul(0.58).add(vec2(ca, sa).mul(tramp.mul(0.32))).mul(t2).mul(ht);
+    const flatY = max(float(0.14), float(1).sub(bFlat.mul(t)).sub(tramp.mul(0.62).mul(t)));
+    mat.positionNode = vec3(
+      base.x.add(q.x.mul(ca).sub(q.z.mul(sa)).mul(keep.mul(0.6).add(0.4)).mul(1.15)).add(wv.x.mul(ht)).add(push.x),
+      y.add(q.y.mul(ht).mul(flatY)).sub(keep.oneMinus().mul(0.12)),
+      base.y.add(q.x.mul(sa).add(q.z.mul(ca)).mul(keep.mul(0.6).add(0.4)).mul(1.15)).add(wv.y.mul(ht)).add(push.y)
+    );
+    const rotN = varying(normalize(vec3(
+      aN.x.mul(ca).sub(aN.z.mul(sa)).add(bPush.x.mul(t).mul(0.42)),
+      max(float(0.2), aN.y),
+      aN.x.mul(sa).add(aN.z.mul(ca)).add(bPush.y.mul(t).mul(0.42))
+    )));
+    mat.normalNode = transformNormalToView(normalize(rotN));
     const fl = varying(gi.w), fz = varying(gi.z), bv = varying(base), tv = varying(t), sn = varying(mk.a);
     const flower = smoothstep(0.975, 0.977, fl).mul(smoothstep(0.7, 0.85, tv));
     const fc = mix(vec3(0.76, 0.6, 0.14), mix(vec3(0.58, 0.14, 0.1), vec3(0.76, 0.74, 0.78), smoothstep(0.5, 0.52, fz)), smoothstep(0.986, 0.988, fl));
@@ -214,7 +264,7 @@ export class Terrain {
     const mesh = new THREE.Mesh(g, mat); mesh.frustumCulled = false; mesh.receiveShadow = true; this.scene.add(mesh); return mesh;
   }
 
-  rebuild() { this.refresh(0, 0, N - 1, N - 1); this.maskChanged(); this.buildSkirt(); }
+  rebuild() { this.refresh(0, 0, N - 1, N - 1); this.maskChanged(); this.bloodChanged(); this.buildSkirt(); }
   refreshAt(x, z, r) { const f = (v) => Math.round((v + HALF) / STEP); this.refresh(Math.max(0, f(x - r) - 2), Math.max(0, f(z - r) - 2), Math.min(N - 1, f(x + r) + 2), Math.min(N - 1, f(z + r) + 2)); }
   refresh(i0, j0, i1, j1) {
     const H = this.w.height, P = this.pos, Q = this.nor;
@@ -225,6 +275,49 @@ export class Terrain {
     const a = this.mesh.geometry.attributes; for (const at of [a.position, a.normal]) { if (at.updateRanges.length > 30) { at.clearUpdateRanges(); at.addUpdateRange(0, N * N * 3); } else at.addUpdateRange((j0 * N) * 3, (j1 - j0 + 1) * N * 3); at.needsUpdate = true; } this.htex.needsUpdate = true;
   }
   maskChanged() { this.mtex.image.data.set(this.w.mask); this.mtex.needsUpdate = true; }
+  bloodChanged() { this.btex.image.data.set(this.w.blood); this.btex.needsUpdate = true; }
+  addShockwave(x, z, radius, strength = 1) {
+    const rad = Math.max(0.5, Number(radius) || 2), str = Math.max(0, Number(strength) || 1);
+    const slot = this.blastCursor; this.blastCursor = (this.blastCursor + 1) & 7;
+    const m = this.blastMeta[slot];
+    m.x = x; m.z = z; m.r = 0.5; m.maxR = rad * 2.1; m.str = str; m.age = 0; m.dur = 0.75 + rad * 0.08;
+    this.blasts[slot].value.set(x, z, 0.5, str);
+  }
+  updateHeat(heatFloat32Array) {
+    if (!heatFloat32Array || heatFloat32Array.length < 1024) return;
+    const D = this.heatData;
+    for (let j = 0; j < 32; j++) {
+      const jm = j > 0 ? j - 1 : 0, jp = j < 31 ? j + 1 : 31;
+      for (let i = 0; i < 32; i++) {
+        const im = i > 0 ? i - 1 : 0, ip = i < 31 ? i + 1 : 31;
+        const idx = j * 32 + i, h = heatFloat32Array[idx];
+        // 3x3 smoothed heat for soft smoke ground shadow & grass trample flattening
+        const avg = Math.max(0, (
+          h * 4 +
+          (heatFloat32Array[j * 32 + im] + heatFloat32Array[j * 32 + ip] + heatFloat32Array[jm * 32 + i] + heatFloat32Array[jp * 32 + i]) * 2 +
+          heatFloat32Array[jm * 32 + im] + heatFloat32Array[jm * 32 + ip] + heatFloat32Array[jp * 32 + im] + heatFloat32Array[jp * 32 + ip]
+        ) * 0.0625);
+        const q = idx * 4;
+        const smoke = Math.min(255, Math.round(255 * (avg / (avg + 6.5))));
+        const trampTarget = Math.min(255, Math.round(255 * (avg / (avg + 3.2))));
+        D[q] = smoke;
+        D[q + 1] = Math.max(0, Math.min(255, Math.round(D[q + 1] + (trampTarget - D[q + 1]) * 0.28)));
+        D[q + 2] = 0;
+        D[q + 3] = 255;
+      }
+    }
+    this.heatTex.needsUpdate = true;
+  }
+  clearEffects() {
+    for (let i = 0; i < 8; i++) {
+      const m = this.blastMeta[i];
+      m.x = 0; m.z = 0; m.r = 1; m.maxR = 1; m.str = 0; m.age = 0; m.dur = 1;
+      this.blasts[i].value.set(0, 0, 1, 0);
+    }
+    this.heatData.fill(0);
+    this.heatTex.needsUpdate = true;
+    this.bloodChanged();
+  }
 
   buildSkirt() { // high-density alpine mountain rings from the arena edge out to the peaks
     const per = 960, rings = 160, w = this.w, pos = [], nor = [], idx = [];
@@ -240,8 +333,25 @@ export class Terrain {
     for (let r = 0; r < rings - 1; r++) for (let k = 0; k < per; k++) { const a = r * per + k, b = r * per + (k + 1) % per; idx.push(a, b, a + per, b, b + per, a + per); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(idx); this.skirt.geometry.dispose(); this.skirt.geometry = g; this.skirt.material.side = THREE.DoubleSide;
   }
-  update(time, camera, target, quality) {
-    this.time.value = time; const d = camera.position.distanceTo(target), h = Math.max(0, camera.position.y - this.w.h(camera.position.x, camera.position.z));
+  update(time, camera, target, quality, dt = 0.016) {
+    this.time.value = time;
+    const step = Math.min(0.1, Math.max(0, dt));
+    for (let i = 0; i < 8; i++) {
+      const m = this.blastMeta[i], u = this.blasts[i].value;
+      if (m.str <= 0) continue;
+      m.age += step;
+      if (m.age >= m.dur) {
+        m.str = 0;
+        u.set(m.x, m.z, m.maxR, 0);
+      } else {
+        const f = m.age / m.dur;
+        const expand = 1 - (1 - f) * (1 - f);
+        m.r = 0.5 + (m.maxR - 0.5) * expand;
+        const decay = (1 - f) * (1 - f * 0.45);
+        u.set(m.x, m.z, m.r, m.str * decay);
+      }
+    }
+    const d = camera.position.distanceTo(target), h = Math.max(0, camera.position.y - this.w.h(camera.position.x, camera.position.z));
     this.grassFade.value = Math.min(1, Math.max(0, (105 - h) / 48)); this.grass.visible = this.grassFade.value > 0 && quality.grass > 0; for (const m of [this.grass, this.lawn]) m.geometry.instanceCount = Math.floor(m.geometry.userData.max * quality.grass);
     this.lawnOn.value = quality.grass > 0.4 ? Math.min(1, Math.max(0, (20 - h) / 7)) : 0; this.lawn.visible = this.lawnOn.value > 0;
     const k = Math.min(1, (this.lawn.visible ? 12 + h * 0.8 : 38) / Math.max(1, d)); this.center.value.set(camera.position.x + (target.x - camera.position.x) * k, camera.position.z + (target.z - camera.position.z) * k);
