@@ -154,23 +154,47 @@ async function boot() {
   el.addEventListener('wheel', (e) => { e.preventDefault(); const p = ground(e.clientX, e.clientY), k = e.deltaMode ? 24 : 1; rig.zoom(Math.exp(clamp(e.deltaY * k, -220, 220) * (e.ctrlKey ? 0.008 : 0.0016)), p); }, { passive: false });
 
   const undo = () => { const s = S.strokes.pop(); if (s) battle.cmd({ c: 'undo', stroke: s }); };
+  const resetEnv = () => {
+    for (const i of props.burn.keys()) world.treeOn[i] = 1;
+    props.burn.clear(); props.dirty = true;
+    for (let i = 0; i < world.mask.length; i += 4) world.mask[i] = world.mask[i + 1] = 0;
+    fx.maskDirty = true;
+    ui.banner(''); ui.seen = [];
+  };
   const A = {
-    fight() { audio.start(); if (!battle.fighting && !A.live) { const c = battle.stats.count; if ([...c].filter((v) => v > 0).length < 2) { ui.hint('Drop at least two factions first. Pick a colour, pick a unit, then click or hold on the ground.', 4); return; } A.live = true; battle.cmd({ c: 'fight' }); battle.paused = false; A.start = performance.now(); audio.horn(); A.won = false; ui.hint(''); } else battle.paused = !battle.paused; ui.sync(); },
+    live: true, engaged: false, won: false, start: performance.now(),
+    pause() { battle.paused = !battle.paused; audio.start(); ui.sync(); },
     speed(v) { S.speed = v; battle.speed = v; battle.paused = false; ui.sync(); },
-    reset() { const had = A.live; battle.cmd({ c: 'reset' }); A.live = A.won = false; for (const i of props.burn.keys()) world.treeOn[i] = 1; props.burn.clear(); props.dirty = true; for (let i = 0; i < world.mask.length; i += 4) world.mask[i] = world.mask[i + 1] = 0; fx.maskDirty = true; battle.paused = false; ui.banner(''); if (had) ui.hint('The armies are back where you placed them.', 3); ui.sync(); },
-    clear() { battle.cmd({ c: 'clear' }); A.live = A.won = false; S.strokes.length = 0; for (const i of props.burn.keys()) world.treeOn[i] = 1; props.burn.clear(); props.dirty = true; for (let i = 0; i < world.mask.length; i += 4) world.mask[i] = world.mask[i + 1] = 0; fx.maskDirty = true; battle.paused = false; ui.banner(''); ui.sync(); },
+    reset() { battle.cmd({ c: 'reset' }); battle.cmd({ c: 'fight' }); A.live = true; A.won = false; A.engaged = false; A.start = performance.now(); resetEnv(); battle.paused = false; ui.hint('Armies restored — battle is live!', 3); ui.sync(); },
+    clear() { battle.cmd({ c: 'clear' }); battle.cmd({ c: 'fight' }); A.live = true; A.won = false; A.engaged = false; A.start = performance.now(); S.strokes.length = 0; resetEnv(); battle.paused = false; ui.sync(); },
     undo, sound: () => audio.toggle(), quality(i) { i < 0 ? (auto = true) : applyQuality(i, true); ui.sync(); },
-    scenario(s, snap) { A.clear(); for (const [type, team, x, d, r, gap] of s.army) { S.stroke++; battle.cmd({ c: 'paint', type, team, x, z: world.riverZ(x) + d, r, gap, stroke: S.stroke, first: true }); } if (sky.name !== s.time) sky.set(s.time, snap); const c = { ...s.cam, z: s.cam.z + world.riverZ(s.cam.x) }; rig.soft = 2.4; setTimeout(() => { rig.soft = 9; }, 2600); if (innerWidth < innerHeight) c.dist *= 1.32; rig.set(c, snap); ui.sync(); },
-    newWorld() { const sd = (Math.random() * 1e6) | 0; A.clear(); world.generate(sd); battle.cmd({ c: 'world', seed: sd }); terrain.rebuild(); props.burn.clear(); props.buildBridge(); props.dirty = true; ui.hint('New valley, seed ' + sd + '.', 3); },
+    scenario(s, snap) { battle.cmd({ c: 'clear' }); S.strokes.length = 0; resetEnv(); for (const [type, team, x, d, r, gap] of s.army) { S.stroke++; battle.cmd({ c: 'paint', type, team, x, z: world.riverZ(x) + d, r, gap, stroke: S.stroke, first: true }); } battle.cmd({ c: 'fight' }); A.live = true; A.won = false; A.engaged = false; A.start = performance.now(); battle.paused = false; if (sky.name !== s.time) sky.set(s.time, snap); const c = { ...s.cam, z: s.cam.z + world.riverZ(s.cam.x) }; rig.soft = 2.4; setTimeout(() => { rig.soft = 9; }, 2600); if (innerWidth < innerHeight) c.dist *= 1.32; rig.set(c, snap); ui.sync(); },
+    newWorld() { const sd = (Math.random() * 1e6) | 0; battle.cmd({ c: 'clear' }); S.strokes.length = 0; resetEnv(); world.generate(sd); battle.cmd({ c: 'world', seed: sd }); battle.cmd({ c: 'fight' }); A.live = true; A.won = false; A.engaged = false; A.start = performance.now(); battle.paused = false; terrain.rebuild(); props.burn.clear(); props.buildBridge(); props.dirty = true; ui.hint('New valley, seed ' + sd + '. Click or hold to drop opposing armies!', 4); ui.sync(); },
     stats: () => ({ backend, level: q.name, auto, level_i: level }),
   };
   const ui = buildUI({ S, A, battle, portraits, SCENARIOS, QUALITY });
-  battle.onEvent = (t, E, o) => { audio.event(t, E, o); if (t === EV.BLAST && E[o + 5] !== 4) { const d = Math.hypot(E[o + 1] - camera.position.x, E[o + 3] - camera.position.z); rig.shake = Math.min(1.2, rig.shake + E[o + 4] * 0.5 / (12 + d)); } };
+  battle.onEvent = (t, E, o) => {
+    audio.event(t, E, o);
+    const dx = E[o + 1] - camera.position.x, dy = E[o + 2] - camera.position.y, dz = E[o + 3] - camera.position.z;
+    const d = Math.hypot(dx, dy * 0.5, dz);
+    if (t === EV.BLAST && E[o + 5] !== 4) {
+      const kindMul = E[o + 5] === 3 ? 1.6 : E[o + 5] === 0 ? 1.1 : 0.85;
+      rig.shake = Math.min(1.35, rig.shake + E[o + 4] * 0.55 * kindMul / (10 + d));
+    } else if (t === EV.FIRE) {
+      rig.shake = Math.min(1.2, rig.shake + 0.55 / (14 + d));
+    } else if (t === EV.BOLT && E[o + 7] === 1) {
+      rig.shake = Math.min(1.35, rig.shake + 4.5 / (14 + d));
+    } else if (t === EV.SWING && (E[o + 4] === T.GIANT || E[o + 4] === T.ELEPHANT || E[o + 4] === T.DRAGON)) {
+      rig.shake = Math.min(1.0, rig.shake + (E[o + 4] === T.GIANT ? 1.4 : 0.9) / (12 + d));
+    } else if (t === EV.DEATH && (E[o + 4] === T.GIANT || E[o + 4] === T.ELEPHANT || E[o + 4] === T.DRAGON)) {
+      rig.shake = Math.min(1.2, rig.shake + 2.2 / (12 + d));
+    }
+  };
 
   addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return; const k = e.key.toLowerCase(); if (e.ctrlKey || e.metaKey) { if (k === 'z') { e.preventDefault(); undo(); } return; }
     if (e.repeat) { if (k === '[' || k === ']') ui.brush(k === '[' ? -1 : 1); return; }
-    if (k === ' ') { e.preventDefault(); if (document.activeElement?.tagName === 'BUTTON') document.activeElement.blur(); A.fight(); } else if (k === '[' || k === ']') ui.brush(k === '[' ? -1 : 1); else if (k >= '1' && k <= '4') { S.team = +k - 1; ui.sync(); } else if (k === 'x') ui.pick('erase'); else if (k === 'u') $('#ui').classList.toggle('off'); else if (k === 'escape') { ui.closeMenus(); $('#ui').classList.remove('off'); } else if (k === 'backspace') A.reset(); else if (k === ',' || k === '.') { const L = [0.1, 0.4, 1, 2, 4], i = clamp(L.indexOf(S.speed) + (k === '.' ? 1 : -1), 0, 4); A.speed(L[i]); }
+    if (k === ' ') { e.preventDefault(); if (document.activeElement?.tagName === 'BUTTON') document.activeElement.blur(); A.pause(); } else if (k === '[' || k === ']') ui.brush(k === '[' ? -1 : 1); else if (k >= '1' && k <= '4') { S.team = +k - 1; ui.sync(); } else if (k === 'x') ui.pick('erase'); else if (k === 'u') $('#ui').classList.toggle('off'); else if (k === 'escape') { ui.closeMenus(); $('#ui').classList.remove('off'); } else if (k === 'backspace') A.reset(); else if (k === ',' || k === '.') { const L = [0.1, 0.4, 1, 2, 4], i = clamp(L.indexOf(S.speed) + (k === '.' ? 1 : -1), 0, 4); A.speed(L[i]); }
   });
 
   A.scenario(SCENARIOS[+(params.get('s') || 0)] || SCENARIOS[0], true);
@@ -214,12 +238,29 @@ async function boot() {
     const ringR = S.tool === 'unit' ? unitMarkerR : S.tool === 'land' && S.edit === 'meteor' ? 12 : S.tool === 'land' && S.edit === 'bolt' ? 4 : S.r;
     terrain.brush.value.set(hv?.x || 0, hv?.z || 0, ringR, show ? 1 : 0);
     terrain.brushCol.value.set(S.tool === 'unit' ? TEAMS[S.team].color : S.tool === 'erase' ? '#ff5a48' : '#fff3d6');
-    uiT += dt; if (uiT > 0.12) { uiT = 0; ui.tick(); const c = battle.stats.count, liv = [0, 1, 2, 3].filter((i) => c[i] > 0); if (A.live && battle.fighting && !A.won && liv.length <= 1) { armT += 0.12; if (armT > 1.1) { A.won = true; armT = 0; const w = liv[0]; ui.banner(w === undefined ? 'Nobody is left' : (battle.stats.undead[w] > c[w] * 0.5 ? 'The undead inherit the valley' : TEAMS[w].name + ' holds the field'), w === undefined ? '' : `${c[w].toLocaleString()} still standing after ${Math.round((performance.now() - A.start) / 1000)} seconds`); if (S.speed < 1) A.speed(1); } } else { armT = 0; if (A.won && liv.length > 1) { A.won = false; ui.banner(''); } } }
+    uiT += dt; if (uiT > 0.12) {
+      uiT = 0; ui.tick();
+      const c = battle.stats.count, liv = [0, 1, 2, 3].filter((i) => c[i] > 0);
+      if (liv.length >= 2) {
+        if (!A.engaged) { A.engaged = true; A.start = performance.now(); }
+        if (A.won) { A.won = false; ui.banner(''); }
+        armT = 0;
+      } else if (A.live && battle.fighting && A.engaged && !A.won && liv.length <= 1) {
+        armT += 0.12;
+        if (armT > 1.1) {
+          A.won = true; armT = 0; const w = liv[0];
+          ui.banner(w === undefined ? 'Nobody is left' : (battle.stats.undead[w] > c[w] * 0.5 ? 'The undead inherit the valley' : TEAMS[w].name + ' holds the field'), w === undefined ? '' : `${c[w].toLocaleString()} still standing after ${Math.round((performance.now() - A.start) / 1000)} seconds`);
+          if (S.speed < 1) A.speed(1);
+        }
+      } else {
+        armT = 0;
+      }
+    }
     let heat = 0; for (let i = 0; i < 1024; i += 1) heat += battle.heat[i]; audio.update(camera, rig, heat, battle.paused || !battle.fighting);
     cpu += (performance.now() - now - cpu) * 0.05; pipe.render();
   };
   window.BM = { S, A, battle, rig, sky, world, crowd, renderer, ui, terrain, props, fx, get cpu() { return cpu; }, get ema() { return ema; }, backend, get level() { return level; }, frame, frames: () => frames, ground };
-  await say('Lighting the sky'); renderer.setAnimationLoop(frame); const wait = () => (frames > 4 && battle.cur ? ($('#boot').classList.add('gone'), setTimeout(() => $('#boot')?.remove(), 1300), ui.hint('Click to drop 1 unit, hold mouse to stream troops, scroll to zoom. Press Fight when ready.', 10), window.READY = true) : setTimeout(wait, 50)); wait();
+  await say('Lighting the sky'); renderer.setAnimationLoop(frame); const wait = () => (frames > 4 && battle.cur ? ($('#boot').classList.add('gone'), setTimeout(() => $('#boot')?.remove(), 1300), ui.hint('Click to drop 1 unit, hold to stream troops, scroll to zoom. Battle is live.', 4.5), window.READY = true) : setTimeout(wait, 50)); wait();
 }
 
 async function makePortraits(renderer, crowd, scene) {

@@ -2,7 +2,7 @@
 
 ![Battle Mesh gameplay](docs/screenshot.png)
 
-A 3D battle sandbox for the browser. Drop armies onto a procedural valley, press Fight, and watch thousands of independent creatures sort it out. Inspired by [Battle Draw](https://neal.fun/battle-draw/).
+A 3D battle sandbox for the browser. Battles run live in a procedural valley — click to drop units, hold to stream troops, press Pause anytime, and watch thousands of independent creatures sort it out. Inspired by [Battle Draw](https://neal.fun/battle-draw/).
 
 Everything you see and hear is generated in code: terrain, creatures, animation, textures, particles, sound. There are no image, model or audio files. The one bundled asset is the Marcellus typeface used for headings.
 
@@ -25,7 +25,7 @@ It uses WebGPU where the browser has it and falls back to WebGL 2. Add `?webgl` 
 | Hold click | Stream troops continuously from that spot |
 | Drag (Erase / Land) | Erase units or shape the land |
 | Wheel / Pinch | Zoom in and out |
-| Space | Fight, pause, resume |
+| Space | Pause or resume |
 | `,` and `.` | Slower, faster |
 | 1 to 4 | Faction |
 | `[` and `]` | Spread / brush size |

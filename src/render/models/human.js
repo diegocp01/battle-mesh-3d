@@ -32,74 +32,118 @@ export function humanBody(k, o = {}) {
     // Continuous anatomical leg (hip -> quad -> knee -> calf -> ankle) with smooth 2-bone knee blend
     k.tube([
       { p: [x * 0.1, Y(0.95), Z], r: [0.094, 0.096], b: 'thigh' + n, c: legsCol, mat: legMat },
-      { p: [x * 0.102, Y(0.75), Z + 0.008], r: [0.088, 0.094], b: 'thigh' + n, c: legsCol, mat: legMat },
-      { p: [x * 0.104, Y(0.56), Z + 0.012], r: [0.064, 0.068], b: 'thigh' + n, c: legsCol, mat: legMat },
-      { p: [x * 0.105, Y(0.49), Z + 0.012], r: [0.058, 0.062], b: 'shin' + n, c: calfCol, mat: calfMat },
-      { p: [x * 0.106, Y(0.35), Z - 0.012], r: [0.063, 0.068], b: 'shin' + n, c: calfCol, mat: calfMat },
-      { p: [x * 0.107, Y(0.18), Z - 0.005], r: [0.044, 0.048], b: 'shin' + n, c: calfCol, mat: calfMat },
-      { p: [x * 0.108, Y(0.08), Z], r: [0.038, 0.042], b: 'shin' + n, c: calfCol, mat: calfMat },
+      { p: [x * 0.102, Y(0.75), Z + 0.01], r: [0.088, 0.095], b: 'thigh' + n, c: legsCol, mat: legMat },
+      { p: [x * 0.104, Y(0.565), Z + 0.013], r: [0.064, 0.068], b: 'thigh' + n, b2: 'shin' + n, w2: 0.08, c: legsCol, mat: legMat },
+      { p: [x * 0.105, Y(0.505), Z + 0.014], r: [0.059, 0.063], b: 'thigh' + n, b2: 'shin' + n, w2: 0.5, c: calfCol, mat: calfMat },
+      { p: [x * 0.105, Y(0.435), Z + 0.004], r: [0.059, 0.063], b: 'shin' + n, c: calfCol, mat: calfMat },
+      { p: [x * 0.106, Y(0.33), Z - 0.014], r: [0.064, 0.07], b: 'shin' + n, c: calfCol, mat: calfMat },
+      { p: [x * 0.107, Y(0.175), Z - 0.006], r: [0.043, 0.047], b: 'shin' + n, c: calfCol, mat: calfMat },
+      { p: [x * 0.108, Y(0.078), Z], r: [0.038, 0.042], b: 'shin' + n, c: calfCol, mat: calfMat },
     ], { seg: 10, rough: legMat === MAT.CLOTH ? 0.88 : 0.58, capA: true, capB: true });
 
     // Sculpted knee patella contour
-    k.ball('shin' + n, [x * 0.105, Y(0.51), Z + 0.042], [0.038, 0.042, 0.028], calfCol, { seg: 7, mat: calfMat, max: 0 });
+    k.ball('shin' + n, [x * 0.105, Y(0.508), Z + 0.044], [0.037, 0.041, 0.026], calfCol, { seg: 7, mat: calfMat, max: 0 });
 
-    // Sculpted boot / foot with heel, arch, rounded toe box & sole
+    // Sculpted boot / foot with heel, arch, rounded toe box, sole & crisp straps
     const bare = o.bareFoot === true || (o.bareFoot === 'L' && n === 'L');
     const fCol = bare ? skin : shoe, fMat = bare ? skinMat : MAT.LEATHER;
     k.tube([
-      { p: [x * 0.108, Y(0.052), Z - 0.065], r: [0.044, 0.05] },
-      { p: [x * 0.11, Y(0.05), Z + 0.02], r: [0.048, 0.046] },
-      { p: [x * 0.114, Y(0.04), Z + 0.1], r: [0.052, 0.036] },
-      { p: [x * 0.118, Y(0.026), Z + 0.175], r: [0.046, 0.022] },
+      { p: [x * 0.108, Y(0.052), Z - 0.066], r: [0.044, 0.05] },
+      { p: [x * 0.11, Y(0.052), Z + 0.018], r: [0.048, 0.047] },
+      { p: [x * 0.114, Y(0.042), Z + 0.1], r: [0.052, 0.036] },
+      { p: [x * 0.118, Y(0.026), Z + 0.176], r: [0.046, 0.022] },
     ], { b: 'shin' + n, c: fCol, mat: fMat, rough: bare ? 0.78 : 0.62, seg: 9, max: 1 });
     if (!bare) {
-      // Boot sole rim + ankle cuff
-      k.box('shin' + n, [x * 0.113, Y(0.011), Z + 0.055], [0.098, 0.022, 0.245], '#23160f', { mat: MAT.LEATHER, rough: 0.82, max: 0 });
+      // Boot / sandal sole rim with heel step
+      k.box('shin' + n, [x * 0.113, Y(0.011), Z + 0.056], [0.098, 0.022, 0.246], '#23160f', { mat: MAT.LEATHER, rough: 0.82, max: 0 });
       if (!o.sandal) {
         k.tube([
           { p: [x * 0.108, Y(0.07), Z], r: [0.048, 0.052] },
           { p: [x * 0.107, Y(0.18), Z - 0.004], r: [0.054, 0.058] },
-          { p: [x * 0.106, Y(0.24), Z - 0.006], r: [0.062, 0.066] },
+          { p: [x * 0.106, Y(0.242), Z - 0.006], r: [0.062, 0.066] },
         ], { b: 'shin' + n, c: shoe, mat: MAT.LEATHER, rough: 0.62, seg: 9, capA: false, capB: false, max: 1 });
-        k.torus('shin' + n, [x * 0.106, Y(0.245), Z - 0.006], [0.06, 0.064], 0.011, '#2f1c11', { mat: MAT.LEATHER, rough: 0.55, seg: 10, tseg: 5, max: 0 });
+        k.torus('shin' + n, [x * 0.106, Y(0.246), Z - 0.006], [0.061, 0.065], 0.011, '#2f1c11', { mat: MAT.LEATHER, rough: 0.55, seg: 10, tseg: 5, max: 0 });
+        // Crisp leather boot ankle & instep straps with small side buckles
+        k.torus('shin' + n, [x * 0.107, Y(0.115), Z - 0.002], [0.052, 0.056], 0.007, '#2a180e', { mat: MAT.LEATHER, rough: 0.54, seg: 10, tseg: 4, max: 0 });
+        k.torus('shin' + n, [x * 0.107, Y(0.178), Z - 0.004], [0.056, 0.06], 0.007, '#2a180e', { mat: MAT.LEATHER, rough: 0.54, seg: 10, tseg: 4, max: 0 });
+        k.box('shin' + n, [x * 0.163, Y(0.178), Z + 0.004], [0.008, 0.018, 0.02], '#c89b42', { mat: MAT.GOLD, metal: 0.88, rough: 0.3, max: 0 });
+      } else {
+        // Crisp sandal heel counter + crisscrossed leather instep & toe-bridge straps
+        k.torus('shin' + n, [x * 0.112, Y(0.048), Z + 0.052], [0.051, 0.044], 0.0065, '#331d10', { rot: [1.32, 0, 0], mat: MAT.LEATHER, rough: 0.6, seg: 10, tseg: 4, max: 0 });
+        k.torus('shin' + n, [x * 0.115, Y(0.039), Z + 0.112], [0.052, 0.035], 0.006, '#331d10', { rot: [1.55, 0, 0], mat: MAT.LEATHER, rough: 0.6, seg: 10, tseg: 4, max: 0 });
       }
     }
 
-    // Continuous anatomical arm (deltoid -> bicep -> elbow -> forearm -> wrist) with smooth 2-bone blend
-    k.ball('arm' + n, [x * 0.212, Y(1.395), Z], [0.076, 0.082, 0.08], o.sleeve || skin, { seg: 9, team: o.sleeveTeam || 0, mat: sleeveMat, rough: sleeveMat === MAT.CLOTH ? 0.9 : 0.74, max: 1 });
+    // Continuous anatomical arm (deltoid -> bicep/tricep -> smooth 2-bone elbow -> brachioradialis forearm -> wrist)
+    k.ball('arm' + n, [x * 0.214, Y(1.396), Z - 0.002], [0.075, 0.084, 0.081], o.sleeve || skin, {
+      seg: 10, team: o.sleeveTeam || 0, mat: sleeveMat, rough: sleeveMat === MAT.CLOTH ? 0.9 : 0.72, max: 1,
+      deform(q) {
+        // Taper deltoid smoothly down into outer upper arm
+        if (q.y < 0) { q.x *= 1 + q.y * 1.4; q.z *= 1 + q.y * 1.2; }
+      },
+    });
     k.tube([
-      { p: [x * 0.216, Y(1.405), Z], r: [0.064, 0.066], b: 'arm' + n, c: o.sleeve || skin, team: o.sleeveTeam || 0, mat: sleeveMat, rough: sleeveMat === MAT.CLOTH ? 0.9 : 0.58 },
-      { p: [x * 0.232, Y(1.27), Z + 0.004], r: [0.06, 0.064], b: 'arm' + n, c: o.sleeve || skin, team: o.sleeveTeam || 0, mat: sleeveMat, rough: sleeveMat === MAT.CLOTH ? 0.9 : 0.58 },
-      { p: [x * 0.244, Y(1.16), Z], r: [0.049, 0.05], b: 'arm' + n, c: o.sleeve || skin, team: o.sleeveTeam || 0, mat: sleeveMat, rough: sleeveMat === MAT.CLOTH ? 0.9 : 0.58 },
-      { p: [x * 0.246, Y(1.11), Z + 0.002], r: [0.049, 0.05], b: 'fore' + n, c: o.fore || skin, team: o.foreTeam || 0, mat: foreMat, rough: foreMat === MAT.CLOTH ? 0.9 : 0.58 },
-      { p: [x * 0.251, Y(1.02), Z + 0.006], r: [0.048, 0.05], b: 'fore' + n, c: o.fore || skin, team: o.foreTeam || 0, mat: foreMat, rough: foreMat === MAT.CLOTH ? 0.9 : 0.58 },
-      { p: [x * 0.256, Y(0.9), Z + 0.01], r: [0.032, 0.035], b: 'fore' + n, c: o.fore || skin, team: o.foreTeam || 0, mat: foreMat, rough: foreMat === MAT.CLOTH ? 0.9 : 0.58 },
-    ], { seg: 10, capA: true, capB: true });
+      { p: [x * 0.216, Y(1.405), Z], r: [0.063, 0.066], b: 'arm' + n, c: o.sleeve || skin, team: o.sleeveTeam || 0, mat: sleeveMat, rough: sleeveMat === MAT.CLOTH ? 0.9 : 0.58 },
+      { p: [x * 0.231, Y(1.275), Z + 0.003], r: [0.059, 0.067], b: 'arm' + n, c: o.sleeve || skin, team: o.sleeveTeam || 0, mat: sleeveMat, rough: sleeveMat === MAT.CLOTH ? 0.9 : 0.58 },
+      { p: [x * 0.243, Y(1.168), Z - 0.002], r: [0.048, 0.051], b: 'arm' + n, b2: 'fore' + n, w2: 0.12, c: o.sleeve || skin, team: o.sleeveTeam || 0, mat: sleeveMat, rough: sleeveMat === MAT.CLOTH ? 0.9 : 0.58 },
+      { p: [x * 0.245, Y(1.126), Z - 0.003], r: [0.047, 0.05], b: 'arm' + n, b2: 'fore' + n, w2: 0.5, c: o.fore || skin, team: o.foreTeam || 0, mat: foreMat, rough: foreMat === MAT.CLOTH ? 0.9 : 0.58 },
+      { p: [x * 0.25, Y(1.045), Z + 0.006], r: [0.051, 0.054], b: 'fore' + n, c: o.fore || skin, team: o.foreTeam || 0, mat: foreMat, rough: foreMat === MAT.CLOTH ? 0.9 : 0.58 },
+      { p: [x * 0.253, Y(0.965), Z + 0.008], r: [0.042, 0.045], b: 'fore' + n, c: o.fore || skin, team: o.foreTeam || 0, mat: foreMat, rough: foreMat === MAT.CLOTH ? 0.9 : 0.58 },
+      { p: [x * 0.256, Y(0.896), Z + 0.01], r: [0.032, 0.035], b: 'fore' + n, c: o.fore || skin, team: o.foreTeam || 0, mat: foreMat, rough: foreMat === MAT.CLOTH ? 0.9 : 0.58 },
+    ], {
+      seg: 10, capA: true, capB: true,
+      profile: (a, f) => {
+        // Subtle bicep/tricep definition in upper arm (+Z is sin(a)>0 since tube runs -Y) & brachioradialis fullness
+        const bi = Math.exp(-Math.pow((f - 0.26) / 0.14, 2)) * (Math.max(0, Math.sin(a)) * 0.06 + Math.max(0, -Math.sin(a)) * 0.045);
+        const br = Math.exp(-Math.pow((f - 0.68) / 0.14, 2)) * (Math.max(0, Math.sin(a)) * 0.05);
+        return 1 + bi + br;
+      },
+    });
     // Clean sleeve cuff trim at elbow when wearing short sleeves (eliminates sleeve-to-arm seam artifacts)
     if (o.sleeve && o.sleeve !== (o.fore || skin) && !o.noCuff) {
-      k.torus('arm' + n, [x * 0.242, Y(1.165), Z], 0.053, 0.009, o.sleeve, { team: o.sleeveTeam || 0, mat: sleeveMat, rough: 0.9, seg: 10, tseg: 5, max: 0 });
+      k.torus('arm' + n, [x * 0.242, Y(1.168), Z - 0.001], 0.053, 0.009, o.sleeve, { team: o.sleeveTeam || 0, mat: sleeveMat, rough: 0.9, seg: 10, tseg: 5, max: 0 });
     }
 
-    // Sculpted gripping hand: palm + curled fingers + thumb
+    // Sculpted gripping hand: palm + dorsal knuckle ridge + curled fingers + 2-segment opposable thumb
     const hCol = o.glove || skin, hMat = o.glove ? MAT.LEATHER : skinMat;
-    k.ball('hand' + n, [x * 0.257, Y(0.862), Z + 0.012], [0.03, 0.046, 0.042], hCol, { seg: 8, mat: hMat, rough: o.glove ? 0.65 : 0.75, max: 1 });
-    k.box('hand' + n, [x * 0.255, Y(0.822), Z + 0.022], [0.036, 0.045, 0.044], hCol, { rot: [0.35, 0, x * -0.1], mat: hMat, rough: o.glove ? 0.65 : 0.75, bevel: 0.3, max: 0 });
-    k.limb('hand' + n, [x * 0.242, Y(0.86), Z + 0.038], [x * 0.23, Y(0.83), Z + 0.06], 0.014, 0.011, hCol, { seg: 6, mat: hMat, max: 0 });
+    const hRough = o.glove ? 0.64 : 0.74;
+    k.ball('hand' + n, [x * 0.257, Y(0.864), Z + 0.012], [0.029, 0.045, 0.042], hCol, { seg: 8, mat: hMat, rough: hRough, max: 1 });
+    // Sculpted knuckle bar & 4 articulated curled finger ridges
+    k.box('hand' + n, [x * 0.264, Y(0.838), Z + 0.016], [0.024, 0.016, 0.056], hCol, { rot: [0.12, 0, x * -0.08], mat: hMat, rough: hRough, bevel: 0.3, max: 0 });
+    for (let fi = 0; fi < 4; fi++) {
+      const fz = Z + 0.036 - fi * 0.0145, fy = Y(0.822) + (fi === 3 ? 0.005 : 0);
+      k.tube([
+        { p: [x * 0.267, fy + 0.014, fz], r: 0.0085 },
+        { p: [x * 0.26, fy - 0.008, fz + 0.008], r: 0.0078 },
+        { p: [x * 0.242, fy - 0.014, fz + 0.004], r: 0.0068 },
+      ], { b: 'hand' + n, c: hCol, mat: hMat, rough: hRough, seg: 5, subdiv: 1, max: 0 });
+    }
+    // Opposable thumb wrapping forward toward index finger
+    k.tube([
+      { p: [x * 0.244, Y(0.868), Z + 0.034], r: 0.013 },
+      { p: [x * 0.234, Y(0.846), Z + 0.053], r: 0.011 },
+      { p: [x * 0.226, Y(0.828), Z + 0.06], r: 0.0085 },
+    ], { b: 'hand' + n, c: hCol, mat: hMat, rough: hRough, seg: 6, subdiv: 1, max: 0 });
   }
 
-  // Sculpted anatomical torso (hips -> waist -> ribcage -> broad chest -> trapezius neck slope)
+  // Sculpted anatomical torso (hips -> athletic tapered waist -> ribcage -> broad heroic chest -> trapezius neck slope)
   if (!o.noTorso) {
     k.tube([
-      { p: [0, Y(0.87), Z], r: [0.155, 0.115], b: 'hips' },
-      { p: [0, Y(1.0), Z], r: [0.142, 0.106], b: 'hips' },
-      { p: [0, Y(1.14), Z + 0.008], r: [0.154, 0.114], b: 'torso' },
-      { p: [0, Y(1.31), Z + 0.014], r: [0.194, 0.132], b: 'torso' },
+      { p: [0, Y(0.87), Z], r: [0.154, 0.114], b: 'hips' },
+      { p: [0, Y(1.005), Z], r: [0.136, 0.102], b: 'hips' },
+      { p: [0, Y(1.145), Z + 0.008], r: [0.154, 0.114], b: 'torso' },
+      { p: [0, Y(1.315), Z + 0.014], r: [0.194, 0.131], b: 'torso' },
       { p: [0, Y(1.425), Z + 0.002], r: [0.184, 0.11], b: 'torso' },
       { p: [0, Y(1.495), Z], r: [0.072, 0.068], b: 'torso' },
     ], {
       c: o.torso || skin, team: o.torsoTeam || 0, mat: torsoMat, rough: torsoMat === MAT.CLOTH ? 0.9 : 0.72,
       seg: 12, capB: false,
-      profile: (a, f) => 1 + Math.cos(a * 2) * 0.04 * (1 - f) - Math.max(0, Math.sin(a)) * 0.04 * Math.sin(f * Math.PI),
+      profile: (a, f) => {
+        const chest = Math.exp(-Math.pow((f - 0.68) / 0.18, 2));
+        const pec = Math.max(0, -Math.sin(a)) * 0.048 * chest * (0.7 + 0.3 * Math.cos(a * 2));
+        const spineHollow = Math.max(0, Math.sin(a)) * 0.052 * Math.sin(f * Math.PI);
+        return 1 + Math.cos(a * 2) * 0.042 * (1 - f * 0.6) + pec - spineHollow;
+      },
     });
   }
 

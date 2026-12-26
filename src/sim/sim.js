@@ -18,8 +18,8 @@ export function createSim(seed = 7) {
   let rnd = mulberry(99);
   let time = 0, tick = 0, hi = 0, uid = 1, fighting = false, alive = 0;
 
-  const X = F(), Y = F(), Z = F(), VX = F(), VY = F(), VZ = F(), DX = F(), DZ = F(), YAW = F(), PITCH = F(), ROLL = F();
-  const TYPE = B(), TEAM = B(), STATE = B(), UND = B(), AIR = B(), ACT = B(), DONE = B(), GUARD = B(), BROKE = B(), CLIPN = B(), AMMO = B();
+  const X = F(), Y = F(), Z = F(), VX = F(), VY = F(), VZ = F(), DX = F(), DZ = F(), YAW = F(), PITCH = F(), ROLL = F(), WP = F(), WR = F();
+  const TYPE = B(), TEAM = B(), STATE = B(), UND = B(), AIR = B(), BNC = B(), ACT = B(), DONE = B(), GUARD = B(), BROKE = B(), CLIPN = B(), AMMO = B();
   const HP = F(), MHP = F(), CD = F(), CD2 = F(), ACTT = F(), ACTD = F(), PHASE = F(), MOR = F(), FLEET = F(), BURN = F(), VENOM = F(), WEBT = F(), STUN = F(), HITF = F(), ALT = F(), MT = F(), INF = F(), WARD = F();
   const TGT = I(), SQ = I(), CLUNG = I(), CLN = I(), UID = I(), STROKE = I(), MODE = B(), INFT = B(), IT = B();
   const HX = F(), HZ = F(), OX = F(), OY = F(), OZ = F(), SX = F(), SZ = F(), BORN = F();
@@ -190,7 +190,7 @@ export function createSim(seed = 7) {
     let i = free.length ? free.pop() : hi < CAP ? hi++ : -1;
     if (i < 0) return -1;
     const u = UNITS[type];
-    for (const A of [VX, VY, VZ, DX, DZ, PITCH, ROLL, ACTT, FLEET, BURN, VENOM, WEBT, STUN, HITF, ALT, MT, INF, WARD, HX, HZ, CLN, AIR, ACT, DONE, GUARD, BROKE, MODE, INFT]) A[i] = 0;
+    for (const A of [VX, VY, VZ, DX, DZ, PITCH, ROLL, WP, WR, ACTT, FLEET, BURN, VENOM, WEBT, STUN, HITF, ALT, MT, INF, WARD, HX, HZ, CLN, AIR, BNC, ACT, DONE, GUARD, BROKE, MODE, INFT]) A[i] = 0;
     X[i] = clamp(x, -LIMIT, LIMIT); Z[i] = clamp(z, -LIMIT, LIMIT); Y[i] = w.ground(X[i], Z[i]); YAW[i] = yaw;
     TYPE[i] = type; TEAM[i] = team; STATE[i] = ALIVE; UND[i] = undeadF || (type === T.ZOMBIE ? 1 : 0); HP[i] = MHP[i] = u.hp * (0.92 + rnd() * 0.16);
     CD[i] = rnd() * u.cd; CD2[i] = rnd() * 3; PHASE[i] = rnd() * 10; MOR[i] = u.morale; TGT[i] = -1; SQ[i] = -1; CLUNG[i] = -1; UID[i] = uid++; STROKE[i] = stroke; CLIPN[i] = CLIP.IDLE; AMMO[i] = 1; BORN[i] = time;
@@ -199,15 +199,25 @@ export function createSim(seed = 7) {
   }
   function release(i) { STATE[i] = EMPTY; free.push(i); }
 
+  function launchTumble(i, dx, dz, kv, liftV) {
+    const u = UNITS[TYPE[i]], fx = Math.sin(YAW[i]), fz = Math.cos(YAW[i]);
+    const fwd = dx * fx + dz * fz, lat = dx * fz - dz * fx;
+    const sp = clamp((kv * 0.45 + liftV * 0.35) / Math.max(0.75, Math.cbrt(u.mass)), 1.6, 11);
+    WP[i] = clamp(fwd * sp + (rnd() - 0.5) * 3.0, -11, 11);
+    WR[i] = clamp(-lat * sp + (rnd() - 0.5) * 3.5, -11, 11);
+    if (Math.hypot(WP[i], WR[i]) < 2.2) WP[i] += (WP[i] >= 0 ? 1 : -1) * 2.5;
+    BNC[i] = 0;
+  }
+
   function kill(i, src) {
     if (STATE[i] !== ALIVE) return;
     const t = TYPE[i], u = UNITS[t];
     STATE[i] = DYING; alive--; ACTT[i] = 0; ACT[i] = 0; HP[i] = 0; GUARD[i] = 0;
-    if (CLUNG[i] >= 0) { CLN[CLUNG[i]]--; CLUNG[i] = -1; AIR[i] = 1; VY[i] = 1; }
+    if (CLUNG[i] >= 0) { CLN[CLUNG[i]]--; CLUNG[i] = -1; AIR[i] = 1; VY[i] = 1; launchTumble(i, Math.sin(YAW[i]), Math.cos(YAW[i]), 2, 1.5); }
     if (src >= 0 && TEAM[src] !== TEAM[i]) { kills[TEAM[src]]++; }
     // infection: bitten victims, or anything finished off by the undead
     if (!UND[i] && (INF[i] > 0 || (src >= 0 && UND[src]))) INFT[i] = 1 + (src >= 0 && UND[src] ? TEAM[src] : IT[i]);
-    if (ALT[i] > 1) { AIR[i] = 1; VY[i] = -1; }
+    if (ALT[i] > 1) { AIR[i] = 1; VY[i] = -1; launchTumble(i, Math.sin(YAW[i]), Math.cos(YAW[i]), 4, 2); }
     emit(EV.DEATH, X[i], Y[i], Z[i], t, TEAM[i], UND[i]);
     if (u.r < 1) {
       const n = gather(X[i], Z[i], 5, TEAM[i], false);
@@ -221,23 +231,46 @@ export function createSim(seed = 7) {
     const u = UNITS[TYPE[j]];
     let a = amt * (kind === 2 ? 1 : 1 - u.armor);
     if (kind === 1 && SQ[j] >= 0 && TYPE[j] === T.LEGION && squads[SQ[j]]) squads[SQ[j]].fire = 4;
+    let blocked = false;
     if (GUARD[j]) {
       const front = -(dx * Math.sin(YAW[j]) + dz * Math.cos(YAW[j]));
-      if (GUARD[j] === 2) a *= kind === 1 ? 0.1 : kind === 2 ? 0.4 : 0.8;
-      else if (front > 0.25) a *= kind === 1 ? 0.14 : kind === 2 ? 0.7 : 0.6;
+      if (GUARD[j] === 2) { a *= kind === 1 ? 0.1 : kind === 2 ? 0.4 : 0.8; blocked = kind !== 2; }
+      else if (front > 0.25) { a *= kind === 1 ? 0.14 : kind === 2 ? 0.7 : 0.6; blocked = kind !== 2; }
       knock *= 0.5; lift *= 0.7;
-      if (kind === 1 && a < 6) emit(EV.HIT, X[j], Y[j] + 1.2, Z[j], dx, dz, a, 1);
+      if (blocked) emit(EV.HIT, X[j], Y[j] + Math.min(u.h * 0.65, 1.35), Z[j], dx, dz, Math.max(6, a), 1);
     }
     if (UND[j]) { if (kind === 1) a *= 0.4; if (kind === 2) a *= 1.4; }
     HP[j] -= a; if (a > 3) HITF[j] = 0.14;
     if (kind === 2) { BURN[j] = Math.max(BURN[j], 2.2); }
-    else if (a > 5) emit(EV.HIT, X[j], Y[j] + Math.min(u.h * 0.6, 3), Z[j], dx, dz, a, HUMAN[TYPE[j]] && !UND[j] && rnd() < 0.3 ? 1 : UND[j] ? 2 : 0);
+    else if (!blocked && a > 5) emit(EV.HIT, X[j], Y[j] + Math.min(u.h * 0.6, 3), Z[j], dx, dz, a, HUMAN[TYPE[j]] && !UND[j] && rnd() < 0.3 ? 1 : UND[j] ? 2 : 0);
     MOR[j] -= Math.min(12, a * 60 / u.hp);
     if (src >= 0 && TGT[j] < 0) TGT[j] = src;
+    // Directional impact recoil pitch/roll jolt and impulse scaled by 1/sqrt(mass)
+    if ((dx || dz) && ALT[j] < 1.5 && !AIR[j]) {
+      const invM = 1 / Math.max(0.6, Math.sqrt(u.mass));
+      const fx = Math.sin(YAW[j]), fz = Math.cos(YAW[j]);
+      const fwd = dx * fx + dz * fz, lat = dx * fz - dz * fx;
+      const jolt = clamp((Math.min(a, 80) * 0.0055 + (blocked ? 0.16 : 0.08) + knock * 0.03) * invM, 0.04, 0.55);
+      PITCH[j] = clamp(PITCH[j] + fwd * jolt, -0.75, 0.75);
+      ROLL[j] = clamp(ROLL[j] - lat * jolt, -0.75, 0.75);
+      if (u.mass < 20 && knock <= 0) {
+        const pushV = Math.min(2.6, (blocked ? 1.15 : 0.75 + Math.min(a, 50) * 0.018) * invM);
+        VX[j] += dx * pushV; VZ[j] += dz * pushV;
+      }
+    }
     if ((knock > 0 || lift > 0) && u.mass < 20 && ALT[j] < 1) {
       const m = 1 / Math.max(0.6, Math.sqrt(u.mass));
-      if (lift * m > 1.4) { AIR[j] = 1; { const kv = Math.min(15, knock * m); VX[j] = dx * kv; VZ[j] = dz * kv; } VY[j] = Math.min(12, lift * m); ACT[j] = 0; if (CLUNG[j] >= 0) { CLN[CLUNG[j]]--; CLUNG[j] = -1; } }
-      else { VX[j] += dx * knock * m; VZ[j] += dz * knock * m; STUN[j] = Math.max(STUN[j], 0.18); }
+      if (lift * m > 1.4) {
+        AIR[j] = 1;
+        const kv = Math.min(15, knock * m), lv = Math.min(12, lift * m);
+        VX[j] = dx * kv; VZ[j] = dz * kv; VY[j] = lv;
+        ACT[j] = 0;
+        if (CLUNG[j] >= 0) { CLN[CLUNG[j]]--; CLUNG[j] = -1; }
+        launchTumble(j, dx, dz, kv, lv);
+      } else {
+        VX[j] += dx * knock * m; VZ[j] += dz * knock * m;
+        STUN[j] = Math.max(STUN[j], 0.18);
+      }
     }
     if (HP[j] <= 0) kill(j, src);
   }
@@ -617,8 +650,11 @@ export function createSim(seed = 7) {
         const R = t === T.GIANT ? 4.6 : t === T.DRAGON ? 3.6 : 2.6, ax = X[i] + s * (u.r + R * 0.55), az = Z[i] + c * (u.r + R * 0.55), n = gather(ax, az, R, TEAM[i], true), list = hits.slice(0, n);
         for (const o of list) { let dx = X[o] - X[i], dz = Z[o] - Z[i]; const d = Math.hypot(dx, dz) || 1; if (ALT[o] > 11) continue; const bigT = UNITS[TYPE[o]].r > 1;
           if (t === T.GIANT) { const side = UID[i] + tick & 1 ? 1 : -1; dx = dx / d * 0.7 + c * 0.6 * side; dz = dz / d * 0.7 - s * 0.6 * side; } else { dx /= d; dz /= d; }
-          damage(o, u.dmg * zf * (bigT ? 2.1 : o === j ? 1.2 : 0.75), i, 3, dx, dz, t === T.GIANT ? 13 : 8, bigT ? 0 : (t === T.GIANT ? 7.5 : 5) * (0.6 + rnd() * 0.6)); infect(i, o); }
-        shake(i, 0.22); emit(EV.SWING, X[i], Y[i], Z[i], t); if (t === T.GIANT) emit(EV.DUST, ax, w.ground(ax, az), az, 2.4); return;
+          damage(o, u.dmg * zf * (bigT ? 2.1 : o === j ? 1.2 : 0.75), i, 3, dx, dz, t === T.GIANT ? 14 : 9.5, bigT ? 0 : (t === T.GIANT ? 8.2 : 6.0) * (0.65 + rnd() * 0.55)); infect(i, o); }
+        shake(i, 0.22); emit(EV.SWING, X[i], Y[i], Z[i], t);
+        if (t === T.GIANT) { const gA = w.ground(ax, az); emit(EV.BLAST, ax, gA, az, 3.6, 2); }
+        else if (t === T.ELEPHANT) emit(EV.DUST, ax, w.ground(ax, az), az, 2.0);
+        return;
       }
       if (j < 0 || gapTo(i, j) > u.reach + 0.9 || Math.abs(Y[j] - Y[i]) > 4 + u.h) { emit(EV.SWING, X[i], Y[i], Z[i], t); return; }
       const dx = X[j] - X[i], dz = Z[j] - Z[i], d = Math.hypot(dx, dz) || 1, flank = t === T.WOLF && dx * Math.sin(YAW[j]) + dz * Math.cos(YAW[j]) > 0 ? 1.6 : 1;
@@ -634,7 +670,7 @@ export function createSim(seed = 7) {
     if (t === T.GORILLA) {
       if (a === 4) { if (j >= 0) lob(PK.ROCK, i, j, 2, 24, 0.05, 60, 0.4); return; }
       if (a === 3) { emit(EV.ROAR, X[i], Y[i], Z[i], t); const n = gather(X[i], Z[i], 15, TEAM[i], null); for (let k = 0; k < n; k++) { const o = hits[k]; MOR[o] += TEAM[o] === TEAM[i] ? 12 : -16; } return; }
-      const px = X[i] + s * 0.9, pz = Z[i] + c * 0.9; blast(px, Y[i], pz, 3.2, 62, i, TEAM[i], 3, 7, 5.5); shake(i, 0.7); emit(EV.BLAST, px, Y[i], pz, 3, 2); return;
+      const px = X[i] + s * 0.9, pz = Z[i] + c * 0.9; blast(px, Y[i], pz, 3.8, 62, i, TEAM[i], 3, 9.5, 6.8); shake(i, 0.7); emit(EV.BLAST, px, Y[i], pz, 3.4, 2); return;
     }
     if (t === T.WIZARD) {
       if (a === 3) return;
@@ -650,11 +686,11 @@ export function createSim(seed = 7) {
     }
   }
   function infect(i, o) { if (UND[i] && !UND[o] && STATE[o] === ALIVE) { if (INF[o] <= 0) INF[o] = 26; IT[o] = TEAM[i]; } else if (UND[i] && STATE[o] === DYING) INFT[o] = 1 + TEAM[i]; }
-  function shake(i, p) { if (!CLN[i]) return; for (let k = 0; k < hi; k++) if (CLUNG[k] === i && STATE[k] === ALIVE && rnd() < p) { CLUNG[k] = -1; CLN[i]--; AIR[k] = 1; const a = rnd() * 6.28; VX[k] = Math.sin(a) * 6; VZ[k] = Math.cos(a) * 6; VY[k] = 3 + rnd() * 3; HP[k] -= 7; } }
+  function shake(i, p) { if (!CLN[i]) return; for (let k = 0; k < hi; k++) if (CLUNG[k] === i && STATE[k] === ALIVE && rnd() < p) { CLUNG[k] = -1; CLN[i]--; AIR[k] = 1; const a = rnd() * 6.28, sx = Math.sin(a), cz = Math.cos(a); VX[k] = sx * 6; VZ[k] = cz * 6; VY[k] = 3 + rnd() * 3; launchTumble(k, sx, cz, 6, VY[k]); HP[k] -= 7; } }
 
   function clingStep(i, dt) {
     const h = CLUNG[i], v = STATE[h] === ALIVE ? UNITS[TYPE[h]] : null;
-    if (!v || !v.cling || TEAM[h] === TEAM[i] || ALT[h] > 6) { CLUNG[i] = -1; if (CLN[h] > 0) CLN[h]--; AIR[i] = 1; VY[i] = 1; VX[i] = (rnd() - 0.5) * 3; VZ[i] = (rnd() - 0.5) * 3; return; }
+    if (!v || !v.cling || TEAM[h] === TEAM[i] || ALT[h] > 6) { CLUNG[i] = -1; if (CLN[h] > 0) CLN[h]--; AIR[i] = 1; VY[i] = 1; VX[i] = (rnd() - 0.5) * 3; VZ[i] = (rnd() - 0.5) * 3; launchTumble(i, VX[i], VZ[i], 2, 1.5); return; }
     const top = v.cling[2]; const up = OY[i] < top;
     if (up) OY[i] = Math.min(top, OY[i] + dt * (0.6 + (UID[i] % 7) * 0.12)); else if (Math.abs(OX[i]) > 0.2) OX[i] *= 1 - dt * 0.5;
     const s = Math.sin(YAW[h]), c = Math.cos(YAW[h]);
@@ -665,21 +701,81 @@ export function createSim(seed = 7) {
   }
 
   // ---- movement ----
+  function dominoKnock(i, spd, u) {
+    const ci = gi(small, X[i]), cj = gi(small, Z[i]), n = small.n;
+    const dirX = VX[i] / spd, dirZ = VZ[i] / spd;
+    let hitsDone = 0;
+    for (let b = Math.max(0, cj - 1); b <= Math.min(n - 1, cj + 1) && hitsDone < 3; b++) {
+      for (let a = Math.max(0, ci - 1); a <= Math.min(n - 1, ci + 1) && hitsDone < 3; a++) {
+        const c = b * n + a;
+        for (let s = small.start[c]; s < small.start[c + 1] && hitsDone < 3; s++) {
+          const o = small.items[s];
+          if (o === i || STATE[o] !== ALIVE || AIR[o] || ALT[o] > 2) continue;
+          const uo = UNITS[TYPE[o]];
+          if (uo.mass > u.mass * 2.5 + 1.5) continue;
+          const rr = u.r + uo.r + 0.35, dx = X[o] - X[i], dz = Z[o] - Z[i];
+          if (dx * dx + dz * dz >= rr * rr) continue;
+          const massRatio = clamp(u.mass / (u.mass + uo.mass), 0.18, 0.72);
+          const impV = Math.min(8.5, spd * massRatio * 0.65);
+          VX[o] += dirX * impV; VZ[o] += dirZ * impV;
+          STUN[o] = Math.max(STUN[o], 0.28);
+          const fx = Math.sin(YAW[o]), fz = Math.cos(YAW[o]);
+          PITCH[o] = clamp(PITCH[o] + (dirX * fx + dirZ * fz) * 0.38, -0.7, 0.7);
+          ROLL[o] = clamp(ROLL[o] - (dirX * fz - dirZ * fx) * 0.38, -0.7, 0.7);
+          if (spd > 9.5 && uo.mass < 2 && rnd() < 0.45) {
+            AIR[o] = 1; VY[o] = Math.min(5.5, spd * 0.32 * massRatio);
+            launchTumble(o, dirX, dirZ, impV, VY[o]);
+          }
+          if (TEAM[o] !== TEAM[i] && spd > 7.5) damage(o, Math.min(18, spd * massRatio * 1.4), -1, 3, dirX, dirZ, 0, 0);
+          VX[i] *= 0.84; VZ[i] *= 0.84;
+          hitsDone++;
+        }
+      }
+    }
+  }
+
   function move(i, dt) {
     const t = TYPE[i], u = UNITS[t];
     if (AIR[i]) {
-      VY[i] -= G * dt; X[i] = clamp(X[i] + VX[i] * dt, -LIMIT, LIMIT); Z[i] = clamp(Z[i] + VZ[i] * dt, -LIMIT, LIMIT); Y[i] += VY[i] * dt; if (AIR[i] === 1 && STATE[i] === ALIVE) PITCH[i] -= dt * 5;
+      VY[i] -= G * dt; X[i] = clamp(X[i] + VX[i] * dt, -LIMIT, LIMIT); Z[i] = clamp(Z[i] + VZ[i] * dt, -LIMIT, LIMIT); Y[i] += VY[i] * dt;
+      if (AIR[i] === 1) {
+        PITCH[i] += WP[i] * dt; ROLL[i] += WR[i] * dt;
+        WP[i] *= 0.99; WR[i] *= 0.99;
+        const spd = Math.hypot(VX[i], VZ[i]);
+        if (spd > 6 && (tick + i) % 2 === 0 && t !== T.ANT && Y[i] < w.ground(X[i], Z[i]) + 2.6) dominoKnock(i, spd, u);
+      }
       const g = w.ground(X[i], Z[i]);
       if (Y[i] <= g || (g < 0 && Y[i] < -u.h * 0.5)) {
-        const imp = -VY[i]; Y[i] = Math.max(g, -u.h * 0.6); PITCH[i] = 0; const leap = AIR[i] === 2; AIR[i] = 0; ALT[i] = 0;
-        VX[i] *= 0.3; VZ[i] *= 0.3; VY[i] = 0;
+        const imp = -VY[i]; Y[i] = Math.max(g, -u.h * 0.6); const leap = AIR[i] === 2;
+        if (!leap && g >= 0 && imp > 5.8 && BNC[i] < 1 && t !== T.ANT) {
+          BNC[i] = 1; VY[i] = imp * 0.28; VX[i] *= 0.62; VZ[i] *= 0.62; WP[i] *= 0.55; WR[i] *= 0.55;
+          if (STATE[i] === ALIVE) { damage(i, (imp - 4) * 4, -1, 3, 0, 0); STUN[i] = Math.max(STUN[i], 0.45); }
+          emit(EV.DUST, X[i], g, Z[i], Math.max(0.55, u.r * 1.25));
+          emit(EV.HIT, X[i], g + 0.35, Z[i], 0, 0, Math.min(35, imp * 3), 0);
+          if (u.mass > 40 && imp > 5) { emit(EV.BLAST, X[i], g, Z[i], 5.5, 2); blast(X[i], g, Z[i], 5.5, 65, -1, 9, 3, 9, 5.5, 1); }
+          return;
+        }
+        PITCH[i] = leap ? 0 : TAU_WRAP(PITCH[i]) * 0.35; ROLL[i] = leap ? 0 : TAU_WRAP(ROLL[i]) * 0.35;
+        WP[i] = 0; WR[i] = 0; BNC[i] = 0; AIR[i] = 0; ALT[i] = 0;
+        VX[i] *= leap ? 0.3 : 0.68; VZ[i] *= leap ? 0.3 : 0.68; VY[i] = 0;
         if (leap) { CD[i] = 0; } else if (STATE[i] === ALIVE) { STUN[i] = Math.max(STUN[i], 0.55); if (imp > 5 && t !== T.ANT) damage(i, (imp - 4) * 5, -1, 3, 0, 0); }
-        if (g < 0) emit(EV.SPLASH, X[i], 0, Z[i], Math.min(3, u.r * 2)); else if (imp > 4) emit(EV.DUST, X[i], g, Z[i], u.r);
-        if (u.mass > 40 && imp > 5) { emit(EV.BLAST, X[i], g, Z[i], 5, 2); blast(X[i], g, Z[i], 5, 60, -1, 9, 3, 8, 5, 1); }
+        if (g < 0) emit(EV.SPLASH, X[i], 0, Z[i], Math.min(3, u.r * 2)); else if (imp > 3.8) emit(EV.DUST, X[i], g, Z[i], Math.max(0.5, u.r * 1.1));
+        if (u.mass > 40 && imp > 5) { emit(EV.BLAST, X[i], g, Z[i], 5.5, 2); blast(X[i], g, Z[i], 5.5, 65, -1, 9, 3, 9, 5.5, 1); }
       }
       return;
     }
-    if (STATE[i] === DYING) { VX[i] *= 0.9; VZ[i] *= 0.9; X[i] = clamp(X[i] + VX[i] * dt, -LIMIT, LIMIT); Z[i] = clamp(Z[i] + VZ[i] * dt, -LIMIT, LIMIT); const g = w.ground(X[i], Z[i]); Y[i] += (Math.max(g, -u.h * 0.7) - Y[i]) * 0.3; PITCH[i] *= 0.85; ROLL[i] *= 0.85; return; }
+    if (STATE[i] === DYING) {
+      VX[i] *= 0.86; VZ[i] *= 0.86;
+      X[i] = clamp(X[i] + VX[i] * dt, -LIMIT, LIMIT); Z[i] = clamp(Z[i] + VZ[i] * dt, -LIMIT, LIMIT);
+      const g = w.ground(X[i], Z[i]); Y[i] += (Math.max(g, -u.h * 0.7) - Y[i]) * 0.3;
+      PITCH[i] *= 0.82; ROLL[i] *= 0.82;
+      const v = Math.hypot(VX[i], VZ[i]);
+      if (v > 2.2 && g > 0 && t !== T.ANT) {
+        if ((tick + i) % 3 === 0) emit(EV.DUST, X[i], g, Z[i], Math.max(0.45, u.r * 0.95));
+        if (v > 5.0 && u.mass >= 1 && (tick + i) % 2 === 0) dominoKnock(i, v, u);
+      }
+      return;
+    }
     const flying = t === T.DRAGON && ALT[i] > 0.5 || t === T.DRAGON && !UND[i] && fighting && MODE[i] !== 3;
     let dx = DX[i], dz = DZ[i];
     if (STUN[i] > 0 || WEBT[i] > 0 && !(flying)) { const k = STUN[i] > 0 ? 0 : 0.18; dx *= k; dz *= k; }
@@ -692,10 +788,22 @@ export function createSim(seed = 7) {
       if (w.maskAt(X[i], Z[i], 3) > 120) k *= 0.82;
       dx *= k; dz *= k;
     }
-    const acc = flying ? 3 : u.mass > 20 ? 2.2 : u.mass > 3 ? 3.2 : 8, f = Math.min(1, acc * dt);
-    VX[i] += (dx - VX[i]) * f; VZ[i] += (dz - VZ[i]) * f;
+    if (!flying && STUN[i] > 0) {
+      VX[i] *= 0.86; VZ[i] *= 0.86;
+    } else {
+      const acc = flying ? 3 : u.mass > 20 ? 2.2 : u.mass > 3 ? 3.2 : 8, f = Math.min(1, acc * dt);
+      VX[i] += (dx - VX[i]) * f; VZ[i] += (dz - VZ[i]) * f;
+    }
     X[i] += VX[i] * dt; Z[i] += VZ[i] * dt;
-    if (t === T.DRAGON && !flying || (t === T.DRAGON && MODE[i] === 3)) { ALT[i] = Math.max(0, ALT[i] - dt * (WEBT[i] > 0 ? 11 : 6.5)); ROLL[i] *= 0.93; PITCH[i] *= 0.94; }
+    if (t === T.DRAGON && !flying || (t === T.DRAGON && MODE[i] === 3)) {
+      const prevAlt = ALT[i];
+      ALT[i] = Math.max(0, ALT[i] - dt * (WEBT[i] > 0 ? 11 : 6.5)); ROLL[i] *= 0.93; PITCH[i] *= 0.94;
+      if (fighting && prevAlt > 0.15 && ALT[i] <= 0.15) {
+        const gL = w.ground(X[i], Z[i]);
+        emit(EV.BLAST, X[i], gL, Z[i], 6, 2);
+        blast(X[i], gL, Z[i], 6.5, 48, i, TEAM[i], 3, 11, 7.5, 0);
+      }
+    }
     if (!flying || ALT[i] <= 0.5) { // trunks and boulders
       const c = w.cell(X[i], Z[i]), L = w.treeCells[c], R = w.rockCells[c];
       if (u.r < 1.2 && L) for (const q of L) if (w.treeOn[q] && w.treeK[q] !== 3) push(i, w.treeX[q], w.treeZ[q], 0.35 * w.treeS[q] + u.r);
@@ -707,7 +815,18 @@ export function createSim(seed = 7) {
     const smoothY = ALT[i] > 2 ? 0.06 : 0.5; Y[i] = ALT[i] + g0 + (base - g0) * smoothY; if (ALT[i] < 0.1 && Y[i] < base - 0.15) Y[i] = base - 0.15;
     const v = Math.hypot(VX[i], VZ[i]);
     if (!flying && v > 0.35 && ACT[i] === 0 && !(t === T.LEGION && SQ[i] >= 0 && FLEET[i] <= 0)) face(i, VX[i], VZ[i], dt * (u.mass > 20 ? 2.2 : 7));
-    if (!flying && QUAD[t] && (tick + i & 1)) { const s = Math.sin(YAW[i]), c = Math.cos(YAW[i]), L = u.r * 1.1 + 0.2, a = Math.atan((w.ground(X[i] + s * L, Z[i] + c * L) - w.ground(X[i] - s * L, Z[i] - c * L)) / (2 * L)); if (ALT[i] < 0.5) PITCH[i] += (clamp(a, -0.8, 0.8) - PITCH[i]) * 0.25; }
+    if (!flying && ALT[i] < 0.5) {
+      if (QUAD[t]) {
+        if (tick + i & 1) { const s = Math.sin(YAW[i]), c = Math.cos(YAW[i]), L = u.r * 1.1 + 0.2, a = Math.atan((w.ground(X[i] + s * L, Z[i] + c * L) - w.ground(X[i] - s * L, Z[i] - c * L)) / (2 * L)); PITCH[i] += (clamp(a, -0.8, 0.8) - PITCH[i]) * 0.25; }
+        ROLL[i] *= 0.82;
+      } else {
+        PITCH[i] *= 0.82; ROLL[i] *= 0.82;
+      }
+      if (STUN[i] > 0 && v > 2.2 && g > 0 && t !== T.ANT) {
+        if ((tick + i) % 3 === 0) emit(EV.DUST, X[i], g, Z[i], Math.max(0.45, u.r * 0.95));
+        if (v > 5.2 && u.mass >= 1 && (tick + i) % 2 === 0) dominoKnock(i, v, u);
+      }
+    }
     if (g < -0.25 && v > 1.5 && rnd() < 0.05 * Math.min(1, u.r)) emit(EV.SPLASH, X[i], 0, Z[i], u.r);
     if (u.mass > 20 && v > 2.5 && ALT[i] < 0.5 && (tick + i) % 9 === 0 && g > 0) emit(EV.DUST, X[i], g, Z[i], u.r);
     if (t === T.CAVALRY && v > 8 && rnd() < 0.05 && g > 0) emit(EV.DUST, X[i], g, Z[i], 0.7);
@@ -729,7 +848,9 @@ export function createSim(seed = 7) {
         px += (d2 < 1e-6 ? (i & 1 ? 0.1 : -0.1) : dx) * k; pz += (d2 < 1e-6 ? (i & 2 ? 0.1 : -0.1) : dz) * k;
         if (charging && v > 6.5 && TEAM[o] !== TEAM[i] && STUN[o] <= 0.05) {
           const l = Math.hypot(VX[i], VZ[i]) || 1, brace = GUARD[o] === 1 && -(VX[i] * Math.sin(YAW[o]) + VZ[i] * Math.cos(YAW[o])) / l > 0.3;
-          damage(o, 82 * v / 12, i, 3, VX[i] / l, VZ[i] / l, v * 0.55, brace ? 0 : 3.4); STUN[o] = Math.max(STUN[o], 0.5);
+          const ke = clamp(u.mass * v / 55, 0.7, 1.55);
+          damage(o, 82 * v / 12, i, 3, VX[i] / l, VZ[i] / l, v * 0.62 * Math.sqrt(ke), brace ? 0 : 2.8 + v * 0.22); STUN[o] = Math.max(STUN[o], 0.5);
+          if (v > 8 && rnd() < 0.45) { emit(EV.HIT, X[o], Y[o] + 1.1, Z[o], VX[i] / l, VZ[i] / l, 24, 1); emit(EV.DUST, X[o], w.ground(X[o], Z[o]), Z[o], 0.85); }
           const slow = brace ? 0.45 : 0.955; VX[i] *= slow; VZ[i] *= slow; v *= slow; if (brace) damage(i, 40, o, 0, -VX[i] / l, -VZ[i] / l);
           if (STATE[i] !== ALIVE) return;
         }
@@ -746,8 +867,11 @@ export function createSim(seed = 7) {
         if (o === i || ALT[o] > 2.5 || AIR[o]) continue;
         let dx = X[o] - X[i], dz = Z[o] - Z[i]; const d = Math.hypot(dx, dz) || 0.01; dx /= d; dz /= d; const v2 = UNITS[TYPE[o]], ov = u.r + v2.r - d; if (ov <= 0) continue;
         const k = v2.r >= 1 ? 0.25 : 0.6; X[o] += dx * ov * k; Z[o] += dz * ov * k;
-        if (fighting && v > 1.6 && v2.r < 1 && (TEAM[o] !== TEAM[i] || amok) && STUN[o] <= 0.05 && dx * VX[i] + dz * VZ[i] > 0) { // trample
-          const el = TYPE[i] === T.ELEPHANT ? 1 : 0.8; damage(o, (24 + v * 11) * el, i, 3, dx, dz, 3 + v * 0.6, v * 0.75 * (0.5 + rnd() * 0.7)); STUN[o] = Math.max(STUN[o], 0.6); VX[i] *= 0.975; VZ[i] *= 0.975;
+        if (fighting && v > 1.6 && v2.r < 1 && (TEAM[o] !== TEAM[i] || amok) && STUN[o] <= 0.05 && dx * VX[i] + dz * VZ[i] > 0) { // kinetic trample
+          const el = TYPE[i] === T.ELEPHANT ? 1 : 0.8, ke = clamp(Math.sqrt(u.mass / 60) * (0.65 + v * 0.12), 0.7, 1.9);
+          damage(o, (24 + v * 11) * el, i, 3, dx, dz, (3.5 + v * 0.75) * ke, (1.6 + v * 0.78) * ke * (0.6 + rnd() * 0.6));
+          STUN[o] = Math.max(STUN[o], 0.6); VX[i] *= 0.975; VZ[i] *= 0.975;
+          if (rnd() < 0.35) { emit(EV.DUST, X[o], w.ground(X[o], Z[o]), Z[o], Math.max(0.7, u.r * 0.65)); emit(EV.HIT, X[o], Y[o] + 0.8, Z[o], dx, dz, 22, 1); }
         }
       }
     }
@@ -781,7 +905,26 @@ export function createSim(seed = 7) {
       const t = TYPE[i], u = UNITS[t];
       if (st === DYING) { move(i, dt); if (!AIR[i] || ACTT[i] < 0.3) ACTT[i] += dt / u.dieT; if (HITF[i] > 0) HITF[i] -= dt; if (ACTT[i] >= 1 && !AIR[i]) settle(i, dt); continue; }
       if (CD[i] > 0) CD[i] -= dt; if (CD2[i] > 0) CD2[i] -= dt; if (STUN[i] > 0) STUN[i] -= dt; if (HITF[i] > 0) HITF[i] -= dt; if (WARD[i] > 0) WARD[i] -= dt; if (WEBT[i] > 0) WEBT[i] -= dt;
-      if (BURN[i] > 0) { BURN[i] -= dt; if (w.h(X[i], Z[i]) < -0.5 && ALT[i] < 1) BURN[i] = 0; if (t !== T.DRAGON) HP[i] -= dt * (9 + u.hp * 0.012); if (HP[i] <= 0) { kill(i, -1); continue; } }
+      if (BURN[i] > 0) {
+        BURN[i] -= dt;
+        if (w.h(X[i], Z[i]) < -0.5 && ALT[i] < 1) BURN[i] = 0;
+        else {
+          if (!u.fearless && !UND[i]) MOR[i] -= dt * 11;
+          if (rnd() < dt * 0.85) {
+            const n = gather(X[i], Z[i], u.r + 0.9, TEAM[i], null);
+            for (let k = 0; k < n && k < 6; k++) {
+              const o = hits[k];
+              if (o !== i && TYPE[o] !== T.DRAGON && BURN[o] < 1.6 && ALT[o] < 2) BURN[o] = Math.max(BURN[o], 1.8 + rnd() * 1.2);
+            }
+          }
+          if (ALT[i] < 1.5 && rnd() < dt * 0.45) {
+            burnTrees(X[i], Z[i], 2.2);
+            if (w.h(X[i], Z[i]) > 0.1) w.stampMask(X[i], Z[i], Math.max(1.1, u.r * 1.5), 0, 18);
+          }
+          if (t !== T.DRAGON) HP[i] -= dt * (9 + u.hp * 0.012);
+          if (HP[i] <= 0) { kill(i, -1); continue; }
+        }
+      }
       if (VENOM[i] > 0) { VENOM[i] -= dt; HP[i] -= dt * 9; if (HP[i] <= 0) { kill(i, -1); continue; } }
       if (INF[i] > 0) { INF[i] -= dt; if (INF[i] <= 0) { INF[i] = 0.01; kill(i, -1); continue; } }
       if (CLUNG[i] >= 0) { clingStep(i, dt); continue; }
@@ -808,7 +951,7 @@ export function createSim(seed = 7) {
   function settle(i, dt) {
     if (INFT[i]) { // rise as undead, same body, new allegiance
       if (ACTT[i] < 1.4 + (UID[i] % 9) * 0.12) { ACTT[i] += dt * 0.6; return; }
-      const team = INFT[i] - 1, t = TYPE[i], u = UNITS[t]; STATE[i] = ALIVE; alive++; UND[i] = 1; TEAM[i] = team; SQ[i] = -1; TGT[i] = -1; CLUNG[i] = -1; CLN[i] = 0; INFT[i] = 0; INF[i] = 0; BURN[i] = VENOM[i] = WEBT[i] = STUN[i] = FLEET[i] = ALT[i] = GUARD[i] = MODE[i] = HX[i] = HZ[i] = PITCH[i] = ROLL[i] = WARD[i] = 0;
+      const team = INFT[i] - 1, t = TYPE[i], u = UNITS[t]; STATE[i] = ALIVE; alive++; UND[i] = 1; TEAM[i] = team; SQ[i] = -1; TGT[i] = -1; CLUNG[i] = -1; CLN[i] = 0; INFT[i] = 0; INF[i] = 0; BURN[i] = VENOM[i] = WEBT[i] = STUN[i] = FLEET[i] = ALT[i] = GUARD[i] = MODE[i] = HX[i] = HZ[i] = PITCH[i] = ROLL[i] = WP[i] = WR[i] = BNC[i] = WARD[i] = 0;
       HP[i] = MHP[i] = u.hp * (u.hp > 1000 ? 0.4 : 0.75); begin(i, 5, 1.4); DONE[i] = 1; UID[i] = uid++; emit(EV.RISE, X[i], Y[i], Z[i], t, team); return;
     }
     emit(EV.CORPSE, X[i], Y[i], Z[i], YAW[i], TYPE[i], TEAM[i], UND[i], PITCH[i], ROLL[i], BURN[i] > 0 ? 1 : 0); release(i);
@@ -825,7 +968,7 @@ export function createSim(seed = 7) {
   function paint(c) {
     const u = UNITS[c.type], g = u.gap * (c.type === T.LEGION ? 1 : 1) * (c.gap || 1), out = []; grids();
     const free1 = (x, z, r) => { const n = gather(x, z, r, 0, null); return n === 0; };
-    const put = (x, z) => { if (Math.abs(x) > LIMIT || Math.abs(z) > LIMIT) return; if (c.type !== T.DRAGON && w.ground(x, z) < -1.0) return; if (w.treeNear(x, z, u.r + 0.3) >= 0 && u.r < 1.2) return; const i = spawn(c.type, c.team, x, z, c.yaw ?? (z > w.riverZ(x) ? Math.PI : 0), c.stroke); if (i >= 0) { out.push(i); if (fighting) { STUN[i] = 0.3; if (c.type === T.DRAGON) { ALT[i] = 16; MODE[i] = 0; } emit(EV.RISE, X[i], Y[i], Z[i], c.type, c.team, 1); } } };
+    const put = (x, z) => { if (Math.abs(x) > LIMIT || Math.abs(z) > LIMIT) return; if (c.type !== T.DRAGON && w.ground(x, z) < -1.0) return; if (w.treeNear(x, z, u.r + 0.3) >= 0 && u.r < 1.2) return; const i = spawn(c.type, c.team, x, z, c.yaw ?? (z > w.riverZ(x) ? Math.PI : 0), c.stroke); if (i >= 0) { out.push(i); if (fighting) { STUN[i] = 0.3; if (c.type === T.DRAGON && !UND[i]) { ALT[i] = 14; MODE[i] = 2; MT[i] = 1.0 + rnd() * 1.5; AMMO[i] = 2 + (UID[i] % 3); } emit(EV.RISE, X[i], Y[i], Z[i], c.type, c.team, 1); } } };
     const rows = Math.ceil(c.r / (g * 0.87));
     const j0 = Math.floor((c.z - c.r) / (g * 0.87)), i0 = Math.floor((c.x - c.r) / g);
     for (let j = j0; j <= j0 + rows * 2 + 2; j++) for (let i = i0; i <= i0 + Math.ceil(c.r / g) * 2 + 2; i++) {
@@ -835,7 +978,9 @@ export function createSim(seed = 7) {
     }
     if (!out.length && c.first && free1(c.x, c.z, u.gap * 0.45)) put(c.x, c.z);
     formSquads(out); for (const q of squads) if (q && q.stroke === c.stroke) q.t = 0;
-    tally(); return out.length;
+    tally();
+    if (fighting && out.length) { if (costDirty) buildCost(); grids(); for (let tm = 0; tm < 4; tm++) if (count[tm] > 0) flow(tm); }
+    return out.length;
   }
 
   function drop(c) {
@@ -851,7 +996,7 @@ export function createSim(seed = 7) {
       const i = spawn(c.type, c.team, x, z, c.yaw ?? (z > w.riverZ(x) ? Math.PI : 0), c.stroke);
       if (i >= 0) {
         out.push(i);
-        if (fighting) { STUN[i] = 0.25; if (c.type === T.DRAGON) { ALT[i] = 16; MODE[i] = 0; } emit(EV.RISE, X[i], Y[i], Z[i], c.type, c.team, 1); }
+        if (fighting) { STUN[i] = 0.25; if (c.type === T.DRAGON && !UND[i]) { ALT[i] = 14; MODE[i] = 2; MT[i] = 1.0 + rnd() * 1.5; AMMO[i] = 2 + (UID[i] % 3); } emit(EV.RISE, X[i], Y[i], Z[i], c.type, c.team, 1); }
         return true;
       }
       return false;
@@ -870,7 +1015,10 @@ export function createSim(seed = 7) {
       }
       if (placed) grids();
     }
-    if (out.length) { formSquads(out); for (const q of squads) if (q && q.stroke === c.stroke) q.t = 0; tally(); }
+    if (out.length) {
+      formSquads(out); for (const q of squads) if (q && q.stroke === c.stroke) q.t = 0; tally();
+      if (fighting) { if (costDirty) buildCost(); grids(); for (let tm = 0; tm < 4; tm++) if (count[tm] > 0) flow(tm); }
+    }
     return out.length;
   }
 
@@ -911,6 +1059,6 @@ export function createSim(seed = 7) {
     step, cmd, write, world: w, count, kills, byType, undead,
     get events() { return ev; }, get eventCount() { return evN; }, clearEvents() { evN = 0; },
     get hi() { return hi; }, get projectiles() { return pn; }, get time() { return time; }, get fighting() { return fighting; }, get alive() { return alive; },
-    dbg: { X, Y, Z, TYPE, TEAM, STATE, HP, ALT, MODE, UND, GUARD, FLEET, CLUNG, CLN, SQ, squads: () => squads },
+    dbg: { X, Y, Z, VX, VY, VZ, PITCH, ROLL, WP, WR, AIR, TYPE, TEAM, STATE, HP, ALT, MODE, UND, GUARD, FLEET, CLUNG, CLN, SQ, BURN, squads: () => squads },
   };
 }

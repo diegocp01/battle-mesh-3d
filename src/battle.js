@@ -9,14 +9,14 @@ export class Battle {
   constructor(world, crowd, fx, terrain, props, seed) {
     Object.assign(this, { world, crowd, fx, terrain, props }); this.speed = 1; this.paused = false; this.time = 0; this.prev = this.cur = null; this.queue = []; this.flight = false; this.pool = []; this.seq = 0; this.onEvent = () => {}; this.simMs = 0; this.fighting = false; this.stats = { count: [0, 0, 0, 0], kills: [0, 0, 0, 0], byType: new Int32Array(48), undead: [0, 0, 0, 0] };
     const n = MAX_UNITS; this.uid = new Int32Array(n).fill(-1); this.clip = new Int16Array(n); this.rowA = new Float32Array(n); this.rowB = new Float32Array(n); this.bt = new Float32Array(n); this.born = new Float32Array(n); this.char = new Float32Array(n); this.flashV = new Float32Array(n);
-    this.cp = new Float32Array(CORPSES * 11); this.cn = 0; this.heat = new Float32Array(32 * 32); this.trampleT = 0;
+    this.cp = new Float32Array(CORPSES * 12); this.cn = 0; this.heat = new Float32Array(32 * 32); this.trampleT = 0;
     const recv = (m) => { this.flight = false; if (m.seq < this.minSeq) { return; } this.simMs += (m.ms - this.simMs) * 0.1; this.queue.push(m); };
     this.minSeq = 0;
     try { const w = new SimWorker(); w.onmessage = (e) => recv(e.data); w.onerror = (e) => { console.warn('worker failed, running inline', e.message); this.inline(recv, seed); }; this.post = (m, t) => w.postMessage(m, t || []); this.mode = 'worker'; } catch { this.inline(recv, seed); }
     this.post({ m: 'init', seed });
   }
   inline(recv, seed) { const h = createHost((m) => queueMicrotask(() => recv(m))); this.post = h; this.mode = 'inline'; this.flight = false; if (seed !== undefined) h({ m: 'init', seed }); }
-  cmd(c) { this.post({ m: 'cmd', c }); if (c.c === 'reset' || c.c === 'clear' || c.c === 'world') { this.cn = 0; this.queue.length = 0; this.minSeq = this.seq + 1; this.fighting = false; this.fx.clear(); this.heat.fill(0); } this.poke = 2; }
+  cmd(c) { this.post({ m: 'cmd', c }); if (c.c === 'reset' || c.c === 'clear' || c.c === 'world') { this.cn = 0; this.queue.length = 0; this.minSeq = this.seq + 1; this.fighting = false; this.stats = { count: [0, 0, 0, 0], kills: [0, 0, 0, 0], byType: new Int32Array(48), undead: [0, 0, 0, 0] }; this.fx.clear(); this.heat.fill(0); } else if (c.c === 'fight') { this.fighting = true; } this.poke = 2; }
 
   update(dt) {
     this.dt = this.paused ? 0 : Math.min(dt, 0.1) * this.speed; this.time += this.dt;
@@ -31,7 +31,7 @@ export class Battle {
     if (this.time > s.time + 0.5 || this.time < s.time - 1) this.time = Math.max(0, s.time - 0.033); this.stats = s; this.fighting = s.fighting;
     for (let q = 0; q < 1024; q++) this.heat[q] *= 0.93;
     const E = s.E; for (let o = 0; o < E.length; o += ESTRIDE) {
-      const t = E[o]; if (t === EV.CORPSE) { const k = (this.cn++ % CORPSES) * 11; for (let i = 0; i < 10; i++) this.cp[k + i] = E[o + 1 + i]; this.cp[k + 10] = Math.random(); }
+      const t = E[o]; if (t === EV.CORPSE) { const k = (this.cn++ % CORPSES) * 12; for (let i = 0; i < 10; i++) this.cp[k + i] = E[o + 1 + i]; this.cp[k + 10] = Math.random(); this.cp[k + 11] = this.time; }
       else if (t === EV.TREE) { this.world.treeOn[E[o + 1]] = 0; this.props.ignite(E[o + 1]); }
       else { this.fx.event(t, E, o); if (t === EV.BLAST && E[o + 5] === 3) { this.world.edit({ k: 'crater', x: E[o + 1], z: E[o + 3], r: 11, s: 1 }); this.terrain.refreshAt(E[o + 1], E[o + 3], 13); this.props.dirty = true; } }
       if (t === EV.HIT || t === EV.DEATH || t === EV.BLAST || t === EV.FIRE) { const a = Math.min(31, Math.max(0, (E[o + 1] + 200) / 12.5 | 0)), b = Math.min(31, Math.max(0, (E[o + 3] + 200) / 12.5 | 0)); this.heat[b * 32 + a] += t === EV.BLAST ? 4 : t === EV.FIRE ? 1.5 : 1; }
@@ -47,11 +47,20 @@ export class Battle {
     for (let i = 0, o = 0; i < cur.hi; i++, o += USTRIDE) {
       const t = U[o + 6]; if (t < 0) { this.uid[i] = -1; continue; }
       const id = U[o + 11], f = U[o + 8], same = i < prev.hi && V[o + 11] === id && V[o + 6] >= 0, k = same ? al : 1, clip = U[o + 9]; let x = U[o], y = U[o + 1], z = U[o + 2], yaw = U[o + 3], pitch = U[o + 4], roll = U[o + 5], ct = U[o + 10];
-      if (same && k < 1) { const q = 1 - k; x = V[o] * q + x * k; y = V[o + 1] * q + y * k; z = V[o + 2] * q + z * k; let d = yaw - V[o + 3]; if (d > Math.PI) d -= 6.283185; else if (d < -Math.PI) d += 6.283185; yaw = V[o + 3] + d * k; pitch = V[o + 4] * q + pitch * k; roll = V[o + 5] * q + roll * k; if (V[o + 9] === clip && ct >= V[o + 10]) ct = V[o + 10] * q + ct * k; }
+      if (same && k < 1) { const q = 1 - k; x = V[o] * q + x * k; y = V[o + 1] * q + y * k; z = V[o + 2] * q + z * k; let d = yaw - V[o + 3]; if (d > Math.PI) d -= 6.283185; else if (d < -Math.PI) d += 6.283185; yaw = V[o + 3] + d * k; let dp = pitch - V[o + 4]; if (dp > Math.PI) dp -= 6.283185; else if (dp < -Math.PI) dp += 6.283185; pitch = V[o + 4] + dp * k; let dr = roll - V[o + 5]; if (dr > Math.PI) dr -= 6.283185; else if (dr < -Math.PI) dr += 6.283185; roll = V[o + 5] + dr * k; if (V[o + 9] === clip && ct >= V[o + 10]) ct = V[o + 10] * q + ct * k; }
       if (this.uid[i] !== id) { this.uid[i] = id; this.born[i] = now; this.clip[i] = clip; this.bt[i] = -9; this.char[i] = 0; this.flashV[i] = 0; }
       if (this.clip[i] !== clip) { this.rowB[i] = Math.floor(this.rowA[i]); this.clip[i] = clip; this.bt[i] = now; }
       const loop = looping(t, clip), row = rowOf(t, clip) + (loop ? (ct % 1) * FRAMES : Math.min(0.999, ct) * FRAMES); this.rowA[i] = row; const bl = Math.min(1, (now - this.bt[i]) / BLEND);
-      if (f & FLAG.BURN) { this.char[i] = Math.min(1, this.char[i] + this.dt * 0.6); if (this.dt > 0 && Math.random() < 0.3) fx.flame(x, y + UNITS[t].h * 0.4, z, Math.min(2.4, UNITS[t].r * 1.5 + 0.2), 1.6); }
+      if (f & FLAG.BURN) {
+        const u = UNITS[t], s = Math.min(2.6, u.r * 1.65 + 0.28);
+        this.char[i] = Math.min(1, this.char[i] + this.dt * 0.65);
+        if (this.dt > 0) {
+          if (Math.random() < 0.55) fx.flame(x, y + u.h * 0.38, z, s, 2.2, 0.65);
+          if (Math.random() < 0.32 && fx.n(x, y, z, 1.4) > 0) fx.emit(x + (Math.random() - 0.5) * s * 0.5, y + u.h * 0.65, z + (Math.random() - 0.5) * s * 0.5, (Math.random() - 0.5) * 0.9, 1.4 + Math.random() * 1.6, (Math.random() - 0.5) * 0.9, 1.3 + Math.random() * 1.2, 0.075, 0.07, 0.065, 0, 0.28 * s, 1.15 * s, 0.35);
+          if (Math.random() < 0.35 && fx.n(x, y, z, 1.6) > 0) fx.emit(x + (Math.random() - 0.5) * s * 0.6, y + u.h * 0.5, z + (Math.random() - 0.5) * s * 0.6, (Math.random() - 0.5) * 2.2, 2.0 + Math.random() * 2.8, (Math.random() - 0.5) * 2.2, 0.7 + Math.random() * 0.8, 4.4, 1.75, 0.32, 1, 0.055, 0.015, -1.2, 1);
+          if (Math.random() < 0.1 && y - 0.6 < this.world.h(x, z)) { const mi = ((z + 256) | 0) * 512 + ((x + 256) | 0), q = mi * 4; if (q >= 0 && q < M.length) { M[q] = Math.min(220, M[q] + 18); tr++; } }
+        }
+      }
       this.flashV[i] = f & FLAG.HIT ? (UNITS[t].r > 1 ? 0.3 : 0.7) : this.flashV[i] * 0.8; if (f & 256) domes.push(x, y, z);
       if (f & FLAG.WEB && this.dt > 0 && Math.random() < 0.05) fx.emit(x, y + UNITS[t].h * 0.5, z, 0, 0.1, 0, 0.8, 0.8, 0.8, 0.8, 0, UNITS[t].r, UNITS[t].r * 2.4, 0);
       const age = now - this.born[i], sc = age < 0.3 && age >= 0 ? 0.35 + 0.65 * Math.sin(Math.min(1, age / 0.3) * 1.9) / 0.9463 : 1; const seed = (id * 0.61803) % 1;
@@ -59,7 +68,18 @@ export class Battle {
       if (this.follow === id) this.focusUnit = { x, y, z, yaw, t };
       if (doTr && (i + (now * 4 | 0)) % 4 === 0 && t !== T.ANT && y - 0.6 < this.world.h(x, z) && same && Math.abs(U[o] - V[o]) + Math.abs(U[o + 2] - V[o + 2]) > 0.02) { const mi = ((z + 256) | 0) * 512 + ((x + 256) | 0), r = UNITS[t].r > 1 ? 2 : UNITS[t].r > 0.6 ? 1 : 0; for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) { const q = (mi + b * 512 + a) * 4 + 1; if (q > 0 && q < M.length) M[q] = Math.min(215, M[q] + (r ? 12 : 9)); } tr++; }
     }
-    const nC = Math.min(this.cn, CORPSES), C = this.cp; for (let i = 0; i < nC; i++) { const o = i * 11, t = C[o + 4], left = this.cn > CORPSES ? ((i - this.cn % CORPSES + CORPSES) % CORPSES) : 999, sink = left < 120 ? (1 - left / 120) * UNITS[t].h : 0; crowd.add(t, C[o], C[o + 1] - sink, C[o + 2], C[o + 3], rowOf(t, CLIP.DIE) + FRAMES * 0.999, 0, 1, 1, C[o + 7], C[o + 8], C[o + 5], C[o + 10], C[o + 6], C[o + 9], 0, 1, 4); }
+    const nC = Math.min(this.cn, CORPSES), C = this.cp; for (let i = 0; i < nC; i++) {
+      const o = i * 12, t = C[o + 4], left = this.cn > CORPSES ? ((i - this.cn % CORPSES + CORPSES) % CORPSES) : 999, sink = left < 120 ? (1 - left / 120) * UNITS[t].h : 0;
+      crowd.add(t, C[o], C[o + 1] - sink, C[o + 2], C[o + 3], rowOf(t, CLIP.DIE) + FRAMES * 0.999, 0, 1, 1, C[o + 7], C[o + 8], C[o + 5], C[o + 10], C[o + 6], C[o + 9], 0, 1, 4);
+      if (C[o + 9] > 0 && this.dt > 0) {
+        const smolderAge = now - C[o + 11];
+        if (smolderAge >= 0 && smolderAge < 9) {
+          const fade = 1 - smolderAge / 9;
+          if (Math.random() < 0.09 * fade) fx.flame(C[o], C[o + 1] + 0.2, C[o + 2], Math.min(1.4, UNITS[t].r * 1.1 + 0.15), 1.0, 0.45);
+          if (Math.random() < 0.14 * fade && fx.n(C[o], C[o + 1], C[o + 2], 1.1) > 0) fx.emit(C[o] + (Math.random() - 0.5) * 0.35, C[o + 1] + 0.25, C[o + 2] + (Math.random() - 0.5) * 0.35, (Math.random() - 0.5) * 0.45, 0.9 + Math.random() * 1.1, (Math.random() - 0.5) * 0.45, 1.4 + Math.random() * 1.1, 0.08, 0.075, 0.07, 0, 0.22, 0.9, 0.25);
+        }
+      }
+    }
     crowd.end(); fx.missiles(cur.P, cur.pn, Math.max(0, cur.time - this.time), this.dt); fx.setDomes(domes); fx.end(realDt); if (tr) fx.maskDirty = true;
   }
   // nearest living unit to a ground point, for the follow camera
