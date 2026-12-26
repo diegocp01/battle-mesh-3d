@@ -5,7 +5,7 @@ import {
   Fn, If, abs, attribute, cameraPosition, cos, cross, dFdx, dFdy, dot, float, floor,
   int, ivec2, length, max, min, mix, normalLocal, normalView, normalize,
   positionLocal, positionView, positionViewDirection, positionWorld, pow, saturate,
-  sin, smoothstep, textureLoad, uniform, uniformArray, varying, vec3, vec4,
+  sin, smoothstep, step, textureLoad, uniform, uniformArray, varying, vec3, vec4,
 } from 'three/tsl';
 import { Kit, Pose } from './modelkit.js';
 import { MODELS } from './models/index.js';
@@ -15,7 +15,12 @@ export const FRAMES = 20, ROWS = FRAMES + 1, ISTRIDE = 16;
 const LOOPING = new Set([CLIP.IDLE, CLIP.WALK, CLIP.RUN, CLIP.GUARD, CLIP.ROOF, CLIP.AIR, CLIP.FLY]);
 export const rowOf = (type, clip) => (type * CLIP_COUNT + clip) * ROWS;
 export const looping = (type, clip) => LOOPING.has(clip) || (type === 10 && clip === CLIP.TAUNT);
-const LOD_DIST = UNITS.map((u) => { const s = Math.max(u.h, u.r * 1.6); return [18 + s * 11, 54 + s * 32]; });
+const LOD_DIST = UNITS.map((u) => {
+  const s = Math.max(u.h, u.r * 1.6);
+  if (u.r >= 0.75 || u.h >= 2.4) return [26 + s * 13, 72 + s * 36];
+  if (u.r < 0.4) return [18 + s * 10, 52 + s * 28];
+  return [22 + s * 11.5, 62 + s * 32];
+});
 
 export class Crowd {
   constructor(scene) {
@@ -25,24 +30,36 @@ export class Crowd {
     this.rim = uniform(0.14);
     this.time = uniform(0);
     this.scales = MODELS.map((m) => m.scale || 1);
-    const skels = MODELS.map((m) => m.skeleton()), maxB = Math.max(...skels.map((s) => s.list.length));
+    this.skels = MODELS.map((m) => m.skeleton());
+    const maxB = Math.max(...this.skels.map((s) => s.list.length));
     const W = maxB * 3, H = MODELS.length * CLIP_COUNT * ROWS, data = new Float32Array(W * H * 4);
     MODELS.forEach((m, t) => {
-      const P = new Pose(skels[t]);
+      const P = new Pose(this.skels[t]);
       for (let c = 0; c < CLIP_COUNT; c++) for (let f = 0; f <= FRAMES; f++) { P.clear(); m.pose(P, c, f / FRAMES); P.bake(data, (rowOf(t, c) + f) * W * 4); }
     });
     this.tex = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.FloatType); this.tex.needsUpdate = true;
     this.material = this.makeMaterial();
-    this.types = MODELS.map((m, t) => [0, 1, 2].map((d) => {
-      const k = new Kit(skels[t], d); m.build(k); const base = k.geometry();
-      const mesh = new THREE.Mesh(undefined, this.material); mesh.frustumCulled = false; mesh.castShadow = d < 2 || UNITS[t].r > 0.5; mesh.receiveShadow = d < 2; mesh.name = UNITS[t].key + d;
-      const L = { base, mesh, cap: 0, n: 0, buf: null, tris: base.index.count / 3 }; this.grow(L, 64); mesh.visible = false; this.group.add(mesh); return L;
-    }));
-    this.fr = new THREE.Frustum(); this.m4 = new THREE.Matrix4(); this.sph = new THREE.Sphere(); this.lodBias = 1; this.drawn = 0;
+    // Eagerly build fast LOD 1 & LOD 2 for instant boot; LOD 0 builds lazily on close-up demand
+    this.types = MODELS.map((m, t) => [null, this._buildLod(t, 1, 64), this._buildLod(t, 2, 64)]);
+    this.fr = new THREE.Frustum(); this.m4 = new THREE.Matrix4(); this.sph = new THREE.Sphere(); this.lodBias = 1; this.drawn = 0; this.lodBuiltThisFrame = 0;
+  }
+
+  _buildLod(t, d, initCap = 64) {
+    const k = new Kit(this.skels[t], d); MODELS[t].build(k); const base = k.geometry();
+    const mesh = new THREE.Mesh(undefined, this.material); mesh.frustumCulled = false; mesh.castShadow = d < 2 || UNITS[t].r > 0.5; mesh.receiveShadow = d < 2; mesh.name = UNITS[t].key + d;
+    const L = { base, mesh, cap: 0, n: 0, buf: null, tris: base.index.count / 3 }; this.grow(L, initCap); mesh.visible = false; this.group.add(mesh); return L;
+  }
+
+  ensureLod0(type) {
+    let L = this.types[type][0];
+    if (L) return L;
+    L = this._buildLod(type, 0, 32);
+    this.types[type][0] = L;
+    return L;
   }
 
   grow(L, need) {
-    let cap = Math.max(64, L.cap); while (cap < need) cap *= 2; if (cap === L.cap) return;
+    let cap = Math.max(32, L.cap); while (cap < need) cap *= 2; if (cap === L.cap) return;
     const g = new THREE.InstancedBufferGeometry(); g.index = L.base.index;
     for (const n of ['position', 'normal', 'aCol', 'aMat', 'aSkin']) g.setAttribute(n, L.base.attributes[n]);
     const arr = new Float32Array(cap * ISTRIDE); if (L.arr) arr.set(L.arr); const ib = new THREE.InstancedInterleavedBuffer(arr, ISTRIDE, 1); ib.setUsage(THREE.DynamicDrawUsage);
@@ -226,10 +243,14 @@ export class Crowd {
     const sssCol = mix(vec3(0.64, 0.16, 0.05), vec3(0.16, 0.34, 0.06), S.x);
     const sss = sssCol.mul(this.sunCol).mul(wSkin.mul(0.2).add(wLeather.mul(vc.a).mul(0.28))).mul(fres.mul(0.65).add(backSun.mul(0.8))).mul(ao);
     const ember = vec3(1.8, 0.34, 0.04).mul(smoothstep(0.56, 0.92, charAmt)).mul(smoothstep(0.32, 0.72, gFine)).mul(0.5);
+    const isBuff = step(float(1.75), S.z);
+    const hitFlash = max(S.z.sub(isBuff.mul(2.0)), float(0));
+    const rallyRim = vec3(1.15, 0.85, 0.25).mul(fres.mul(0.42).add(0.05)).mul(isBuff);
     mat.emissiveNode = base.mul(fres).mul(this.rim).mul(finalAO)
       .add(sss)
       .add(vc.rgb.mul(surf.z))
-      .add(vec3(1, 0.52, 0.36).mul(S.z.mul(0.14)))
+      .add(vec3(1, 0.52, 0.36).mul(hitFlash.mul(0.14)))
+      .add(rallyRim)
       .add(vec3(0.35, 0.5, 0.06).mul(S.x.mul(fres).mul(0.06)))
       .add(ember)
       .add(team.mul(far).mul(0.025));
@@ -238,20 +259,27 @@ export class Crowd {
 
   begin(camera) {
     this.m4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); this.fr.setFromProjectionMatrix(this.m4, camera.coordinateSystem, camera.reversedDepth);
-    this.cx = camera.position.x; this.cy = camera.position.y; this.cz = camera.position.z; this.fov = Math.tan(camera.fov * Math.PI / 360) / Math.tan(0.4); this.drawn = 0;
-    for (const T of this.types) for (const L of T) L.n = 0;
+    this.cx = camera.position.x; this.cy = camera.position.y; this.cz = camera.position.z; this.fov = Math.tan(camera.fov * Math.PI / 360) / Math.tan(0.4); this.drawn = 0; this.lodBuiltThisFrame = 0;
+    for (const T of this.types) for (const L of T) if (L) L.n = 0;
   }
-  add(type, x, y, z, yaw, rowA, rowB, blend, scale, pitch, roll, team, seed, und, char, flash, wound, shadowPad = 14) {
+  add(type, x, y, z, yaw, rowA, rowB, blend, scale, pitch, roll, team, seed, und, char, flash, wound, shadowPad = 14, buff = 0) {
     const u = UNITS[type], R = Math.max(u.h, u.r * 2) * (type === 10 ? 2.4 : 1);
     this.sph.center.set(x, y + u.h * 0.5, z); this.sph.radius = R + shadowPad; if (!this.fr.intersectsSphere(this.sph)) return;
-    const dx = x - this.cx, dy = y - this.cy, dz = z - this.cz, d = Math.sqrt(dx * dx + dy * dy + dz * dz) * this.fov * this.lodBias, D = LOD_DIST[type], L = this.types[type][d < D[0] ? 0 : d < D[1] ? 1 : 2];
+    const dx = x - this.cx, dy = y - this.cy, dz = z - this.cz, d = Math.sqrt(dx * dx + dy * dy + dz * dz) * this.fov * this.lodBias, D = LOD_DIST[type];
+    const lod = d < D[0] ? 0 : d < D[1] ? 1 : 2;
+    let L = this.types[type][lod];
+    if (!L) {
+      if (this.lodBias < 0.01 || this.lodBuiltThisFrame < 2) { L = this.ensureLod0(type); this.lodBuiltThisFrame++; }
+      else L = this.types[type][1];
+    }
     if (L.n >= L.cap) this.grow(L, L.n + 1);
     const a = L.arr, o = L.n++ * ISTRIDE; this.drawn++;
-    a[o] = x; a[o + 1] = y; a[o + 2] = z; a[o + 3] = yaw; a[o + 4] = rowA; a[o + 5] = rowB; a[o + 6] = blend; a[o + 7] = scale * this.scales[type]; a[o + 8] = pitch; a[o + 9] = roll; a[o + 10] = team; a[o + 11] = seed; a[o + 12] = und; a[o + 13] = char; a[o + 14] = flash; a[o + 15] = wound;
+    const fl = flash > 0 ? (flash > 1.5 ? 1.5 : flash) : 0;
+    a[o] = x; a[o + 1] = y; a[o + 2] = z; a[o + 3] = yaw; a[o + 4] = rowA; a[o + 5] = rowB; a[o + 6] = blend; a[o + 7] = scale * this.scales[type]; a[o + 8] = pitch; a[o + 9] = roll; a[o + 10] = team; a[o + 11] = seed; a[o + 12] = und; a[o + 13] = char; a[o + 14] = fl + (buff ? 2.0 : 0); a[o + 15] = wound;
   }
   end() {
     this.tris = 0;
-    for (const T of this.types) for (const L of T) { L.mesh.visible = L.n > 0; L.mesh.geometry.instanceCount = L.n; if (L.n) { L.ib.clearUpdateRanges(); L.ib.addUpdateRange(0, L.n * ISTRIDE); L.ib.needsUpdate = true; this.tris += L.n * L.tris; } }
+    for (const T of this.types) for (const L of T) { if (!L) continue; L.mesh.visible = L.n > 0; L.mesh.geometry.instanceCount = L.n; if (L.n) { L.ib.clearUpdateRanges(); L.ib.addUpdateRange(0, L.n * ISTRIDE); L.ib.needsUpdate = true; this.tris += L.n * L.tris; } }
   }
 }
 

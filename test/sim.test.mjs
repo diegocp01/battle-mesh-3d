@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fight, field, createSim, T, UNITS } from './helpers.mjs';
-import { USTRIDE, PSTRIDE, MAX_UNITS } from '../src/shared/units.js';
+import { USTRIDE, PSTRIDE, ESTRIDE, MAX_UNITS, UNIT_COUNT, EV, PK, FLAG } from '../src/shared/units.js';
 
 test('zombies convert the living, dragons included', () => {
   const r = fight(T.ZOMBIE, 200, T.ARCHER, 60, 120); assert.ok(r.undead[0] > 0);
@@ -82,4 +82,96 @@ test('heavy blast launches units airborne with pitch/roll tumble and lands clean
   assert.ok(sawSpin, 'expected airborne units to gain pitch/roll tumble angular velocity');
   assert.ok(sawTilt, 'expected airborne units to visibly tumble in pitch/roll');
   assert.equal(stillAir, 0, 'expected all launched units to land cleanly after 6 seconds');
+});
+test('catapult fires flaming pitch pots, ballista fires piercing bolts, and standard-bearer buffs nearby allies', () => {
+  const s = createSim(7);
+  const U = new Float32Array(MAX_UNITS * USTRIDE), P = new Float32Array(5000 * PSTRIDE);
+  s.cmd({ c: 'drop', x: 0, z: -45, type: T.CATAPULT, team: 0, gap: 1, stroke: 1, n: 1, r: 6, exact: true, seq: 0 });
+  s.cmd({ c: 'drop', x: 10, z: -45, type: T.BALLISTA, team: 0, gap: 1, stroke: 2, n: 1, r: 6, exact: true, seq: 0 });
+  s.cmd({ c: 'drop', x: -12, z: -35, type: T.BANNER, team: 0, gap: 1, stroke: 3, n: 1, r: 4, exact: true, seq: 0 });
+  s.cmd({ c: 'paint', x: -12, z: -35, r: 4.5, type: T.LEGION, team: 0, gap: 1, stroke: 4, first: true });
+  s.cmd({ c: 'paint', x: 0, z: 15, r: 6, type: T.LEGION, team: 1, gap: 1, stroke: 5, first: true });
+  s.cmd({ c: 'drop', x: 10, z: 15, type: T.ELEPHANT, team: 1, gap: 1, stroke: 6, n: 1, r: 6, exact: true, seq: 0 });
+  assert.equal(s.byType.length, 4 * UNIT_COUNT);
+  assert.equal(s.killsByType.length, 4 * UNIT_COUNT);
+  s.cmd({ c: 'fight' });
+  let sawPitch = false, sawBolt = false, sawBuff = false, sawBlast = false;
+  for (let t = 0; t < 30 * 12; t++) {
+    s.step();
+    const E = s.events;
+    for (let o = 0; o < s.eventCount * ESTRIDE; o += ESTRIDE) {
+      if (E[o] === EV.SHOOT && E[o + 4] === PK.PITCH) sawPitch = true;
+      if (E[o] === EV.SHOOT && E[o + 4] === PK.BOLT_HV) sawBolt = true;
+      if (E[o] === EV.BLAST && E[o + 5] === 0) sawBlast = true;
+    }
+    s.write(U, P);
+    for (let q = 0; q < s.hi * USTRIDE; q++) assert.ok(!Number.isNaN(U[q]), `NaN in unit snapshot field ${q % USTRIDE}`);
+    for (let q = 0; q < s.projectiles * PSTRIDE; q++) assert.ok(!Number.isNaN(P[q]), `NaN in projectile snapshot field ${q % PSTRIDE}`);
+    for (let i = 0, o = 0; i < s.hi; i++, o += USTRIDE) {
+      if (U[o + 6] === T.LEGION && U[o + 7] === 0 && (U[o + 8] & FLAG.BUFF)) sawBuff = true;
+    }
+    s.clearEvents();
+  }
+  assert.ok(sawPitch, 'expected catapult to fire PK.PITCH flaming pitch pot');
+  assert.ok(sawBolt, 'expected ballista to fire PK.BOLT_HV heavy piercing bolt');
+  assert.ok(sawBuff, 'expected standard-bearer to grant FLAG.BUFF to nearby allies');
+  assert.ok(sawBlast, 'expected flaming pitch pot impact to trigger fire blast');
+});
+test('rally flag directs troops, battle-line spawns aligned ranks, and giants/blasts topple trees with zero NaNs', () => {
+  const s = createSim(7);
+  const U = new Float32Array(MAX_UNITS * USTRIDE), P = new Float32Array(5000 * PSTRIDE);
+  const spawned = s.cmd({ c: 'line', x0: -18, z0: 25, x1: 18, z1: 25, type: T.LEGION, team: 0, gap: 1, stroke: 1, rows: 2 });
+  assert.ok(spawned >= 20, `expected battle-line to spawn aligned ranks, got ${spawned}`);
+  s.write(U, P);
+  for (let i = 0, o = 0; i < s.hi; i++, o += USTRIDE) {
+    if (U[o + 6] < 0) continue;
+    assert.ok(Math.abs(Math.sin(U[o + 3])) < 0.05 && Math.cos(U[o + 3]) < -0.95, 'expected battle-line units oriented perpendicular facing north');
+  }
+  // Place a distant enemy north and rally team 0 east toward (55, 25)
+  s.cmd({ c: 'drop', x: 0, z: -140, type: T.LEGION, team: 1, gap: 1, stroke: 2, n: 1, r: 4, exact: true, seq: 0 });
+  s.cmd({ c: 'rally', team: 0, x: 55, z: 25 });
+  assert.equal(s.rallies[0], 55); assert.equal(s.rallies[1], 25);
+  s.cmd({ c: 'fight' });
+  for (let t = 0; t < 210; t++) {
+    s.step();
+    s.write(U, P);
+    for (let q = 0; q < s.hi * USTRIDE; q++) assert.ok(!Number.isNaN(U[q]), `NaN in unit snapshot field ${q % USTRIDE}`);
+    s.clearEvents();
+  }
+  let sx = 0, sn = 0;
+  for (let i = 0; i < s.hi; i++) if (s.dbg.STATE[i] === 1 && s.dbg.TEAM[i] === 0) { sx += s.dbg.X[i]; sn++; }
+  assert.ok(sn > 0 && sx / sn > 10, `expected rallied team 0 to advance eastward toward rally flag, avgX=${sx / Math.max(1, sn)}`);
+  s.cmd({ c: 'rally', team: 0, clear: true });
+  assert.ok(Number.isNaN(s.rallies[0]) && Number.isNaN(s.rallies[1]), 'expected cleared rally coordinates to be NaN');
+
+  // Physical tree toppling by Giant and Meteor blast
+  const s2 = createSim(7);
+  const tGiant = s2.world.addTree(0, 0, 1.0, 0);
+  const tBlast = s2.world.addTree(40, 0, 1.0, 1);
+  s2.cmd({ c: 'drop', x: -4.5, z: 0, type: T.GIANT, team: 0, gap: 1, stroke: 1, n: 1, r: 4, exact: true, seq: 0 });
+  s2.cmd({ c: 'drop', x: 10, z: 0, type: T.LEGION, team: 1, gap: 1, stroke: 2, n: 1, r: 4, exact: true, seq: 0 });
+  s2.cmd({ c: 'fight' });
+  s2.cmd({ c: 'meteor', x: 40, z: 0 });
+  const fallen = new Set();
+  for (let t = 0; t < 240; t++) {
+    s2.step();
+    const E = s2.events;
+    for (let o = 0; o < s2.eventCount * ESTRIDE; o += ESTRIDE) {
+      if (E[o] === EV.TREE_FALL) {
+        for (let k = 1; k <= 8; k++) assert.ok(Number.isFinite(E[o + k]), `non-finite EV.TREE_FALL field ${k}`);
+        fallen.add(E[o + 4]);
+      }
+    }
+    s2.write(U, P);
+    for (let q = 0; q < s2.hi * USTRIDE; q++) assert.ok(!Number.isNaN(U[q]), `NaN in unit snapshot field ${q % USTRIDE}`);
+    for (let q = 0; q < s2.projectiles * PSTRIDE; q++) assert.ok(!Number.isNaN(P[q]), `NaN in projectile snapshot field ${q % PSTRIDE}`);
+    s2.clearEvents();
+  }
+  assert.ok(fallen.has(tGiant), 'expected Giant marching through forest to topple tree with EV.TREE_FALL');
+  assert.ok(fallen.has(tBlast), 'expected Meteor blast to topple nearby tree with EV.TREE_FALL');
+  assert.equal(s2.world.treeOn[tGiant], 0);
+  assert.equal(s2.world.treeOn[tBlast], 0);
+  s2.cmd({ c: 'reset' });
+  assert.equal(s2.world.treeOn[tGiant], 1, 'expected reset to restore toppled tree');
+  assert.equal(s2.world.treeOn[tBlast], 1, 'expected reset to restore blast-toppled tree');
 });

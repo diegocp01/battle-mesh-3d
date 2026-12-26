@@ -27,8 +27,8 @@ export class Audio {
     cmp.threshold.value = -14; cmp.knee.value = 12; cmp.ratio.value = 4; cmp.attack.value = 0.004; cmp.release.value = 0.14;
     this.out.connect(cmp).connect(C.destination);
 
-    const loop = (type, f, q) => {
-      const s = C.createBufferSource(); s.buffer = this.noise; s.loop = true; s.playbackRate.value = 0.5 + Math.random() * 0.3;
+    const loop = (type, f, q, buf = this.noise, rate = 0.5 + Math.random() * 0.3) => {
+      const s = C.createBufferSource(); s.buffer = buf; s.loop = true; s.playbackRate.value = rate;
       const b = C.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q;
       const g = C.createGain(); g.gain.value = 0;
       s.connect(b).connect(g).connect(this.out); s.start();
@@ -37,6 +37,9 @@ export class Audio {
     this.wind = loop('lowpass', 420, 0.3);
     this.roar = loop('bandpass', 520, 0.8);
     this.clash = loop('bandpass', 2900, 3);
+    // Continuous ambient crackling fire loops modulated by battlefield fireHeat
+    this.fireLoop = loop('bandpass', 240, 0.65, this.noise, 0.62);
+    this.fireCrackle = loop('bandpass', 2600, 1.1, this.crackle, 0.95);
   }
 
   toggle() { this.on = !this.on; if (this.on) this.start(); if (this.out) this.out.gain.setTargetAtTime(this.on ? 0.52 : 0, this.ctx.currentTime, 0.05); return this.on; }
@@ -46,17 +49,26 @@ export class Audio {
     return { g: ref / (ref + d), p: Math.max(-0.9, Math.min(0.9, (dx * this.right.x + dz * this.right.z) / (d + 5))) };
   }
 
-  burst(P, { f = 800, f2 = f, q = 1, t = 0.12, v = 0.3, type = 'bandpass', delay = 0, buf = this.noise }) {
+  burst(P, { f = 800, f2 = f, q = 1, t = 0.12, v = 0.3, type = 'bandpass', delay = 0, buf = this.noise, atk = 0 }) {
     const C = this.ctx, now = C.currentTime + delay, s = C.createBufferSource(), b = C.createBiquadFilter(), g = C.createGain(), pan = C.createStereoPanner();
     s.buffer = buf || this.noise; b.type = type; b.Q.value = q;
     b.frequency.setValueAtTime(Math.max(20, f), now);
     b.frequency.exponentialRampToValueAtTime(Math.max(20, f2), now + t);
-    g.gain.setValueAtTime(Math.max(0.0001, v * P.g), now);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + t);
+    const peak = Math.max(0.0001, v * P.g);
+    if (atk > 0) {
+      const aT = Math.min(atk, t * 0.5);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(peak, now + aT);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + t);
+    } else {
+      g.gain.setValueAtTime(peak, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + t);
+    }
     pan.pan.value = P.p;
     s.connect(b).connect(g).connect(pan).connect(this.out);
     const maxOff = Math.max(0, s.buffer.duration - t - 0.08);
-    s.start(now, Math.random() * maxOff, t + 0.05);
+    if (t + 0.05 > s.buffer.duration) s.loop = true;
+    s.start(now, maxOff > 0 ? Math.random() * maxOff : 0, t + 0.05);
   }
 
   tone(P, { f = 200, f2 = 100, t = 0.4, v = 0.2, type = 'sawtooth', cut = 900, atk = 0.04, delay = 0 }) {
@@ -121,6 +133,24 @@ export class Audio {
         const P = this.at(x, 10, z, 125);
         this.burst(P, { f: 190, f2: 1600, q: 0.6, t: 1.55, v: 0.75 });
         this.burst(P, { f: 2400, f2: 900, q: 0.8, t: 1.4, v: 0.48, buf: this.crackle });
+      } else if (a === PK.PITCH) {
+        // Heavy catapult wooden torsion thwack + whistling fiery arc
+        if (this.gate('pitch', 90)) {
+          const P = this.at(x, y, z, 52);
+          this.tone(P, { f: 128 + r * 24, f2: 42, t: 0.24, v: 0.68, type: 'triangle', cut: 460, atk: 0.003 });
+          this.burst(P, { f: 680 + r * 240, f2: 190, q: 1.8, t: 0.18, v: 0.62, buf: this.crackle });
+          this.burst(P, { f: 340, f2: 1180, q: 0.9, t: 0.55, v: 0.52, delay: 0.04 });
+          this.burst(P, { f: 2600, f2: 980, q: 0.85, t: 0.5, v: 0.38, delay: 0.06, buf: this.crackle });
+        }
+      } else if (a === PK.BOLT_HV) {
+        // Violent crisp steel-cord twang + supersonic whistle
+        if (this.gate('bolthv', 75)) {
+          const P = this.at(x, y, z, 46);
+          this.tone(P, { f: 340 + r * 70, f2: 92, t: 0.22, v: 0.58, type: 'sawtooth', cut: 2200, atk: 0.002 });
+          this.tone(P, { f: 680 + r * 110, f2: 240, t: 0.14, v: 0.34, type: 'triangle', cut: 3600, atk: 0.002 });
+          this.burst(P, { f: 2400 + r * 600, f2: 750, q: 2.6, t: 0.09, v: 0.56 });
+          this.burst(P, { f: 4200, f2: 1450, q: 4.5, t: 0.26, v: 0.42, delay: 0.02 });
+        }
       }
     } else if (t === EV.BLAST && E[o + 5] !== 4) {
       const kind = E[o + 5] | 0;
@@ -170,17 +200,86 @@ export class Audio {
       if (this.gate('splash', 90)) this.burst(this.at(x, 0, z, 10), { f: 1100, f2: 400, q: 0.8, t: 0.2, v: 0.25 });
     } else if (t === EV.BLINK) {
       this.tone(this.at(x, y, z, 24), { f: 500, f2: 1700, t: 0.25, v: 0.2, type: 'sine', cut: 4000, atk: 0.008 });
+    } else if (t === EV.STEP) {
+      const uType = a | 0, spd = Math.max(0.2, E[o + 5] || 1);
+      if (uType === T.CAVALRY) {
+        // Crisp gated percussive hoofbeat gallop thuds
+        if (this.gate('hoof', 95)) {
+          const P = this.at(x, y, z, 22), gain = Math.min(1.4, 0.7 + spd * 0.06);
+          this.tone(P, { f: 165 + r * 55, f2: 58, t: 0.055, v: 0.24 * gain, type: 'triangle', cut: 580, atk: 0.002 });
+          this.burst(P, { f: 950 + r * 550, f2: 320, q: 2.2, t: 0.042, v: 0.26 * gain });
+          if (spd > 7) this.burst(P, { f: 1150 + r * 450, f2: 380, q: 2.4, t: 0.036, v: 0.18 * gain, delay: 0.048 });
+        }
+      } else if (uType === T.ELEPHANT || uType === T.GIANT) {
+        // Deep seismic low-end footstep thump
+        if (this.gate('stomp', 260)) {
+          const giant = uType === T.GIANT, P = this.at(x, y, z, giant ? 55 : 38);
+          this.tone(P, { f: giant ? 95 : 95 + r * 12, f2: 38, t: giant ? 0.34 : 0.26, v: giant ? 0.62 : 0.48, type: 'sine', cut: 220, atk: 0.005 });
+          this.burst(P, { f: 280 + r * 90, f2: 52, q: 0.65, t: giant ? 0.3 : 0.22, v: giant ? 0.52 : 0.38, type: 'lowpass' });
+        }
+      } else if (uType === T.DRAGON) {
+        // Rhythmic leathery wingbeat air-whoosh
+        if (this.gate('wing', 360)) {
+          const P = this.at(x, y, z, 62);
+          this.burst(P, { f: 280 + r * 45, f2: 110, q: 1.35, t: 0.34, v: 0.64 });
+          this.burst(P, { f: 145, f2: 55, q: 0.5, t: 0.28, v: 0.36, type: 'lowpass', delay: 0.04 });
+        }
+      }
+    } else if (t === EV.TREE_FALL) {
+      // Loud sharp woody snap/crack + resonant low wood crunch + delayed leafy crash thud
+      if (this.gate('treefall', 130)) {
+        const P = this.at(x, y, z, 42);
+        this.burst(P, { f: 2200 + r * 900, f2: 650, q: 1.5, t: 0.24, v: 0.72, buf: this.crackle });
+        this.burst(P, { f: 1450 + r * 400, f2: 260, q: 2.2, t: 0.14, v: 0.58 });
+        this.tone(P, { f: 185 + r * 45, f2: 68, t: 0.32, v: 0.42, type: 'sawtooth', cut: 480, atk: 0.006, delay: 0.03 });
+        this.burst(P, { f: 620, f2: 160, q: 1.8, t: 0.34, v: 0.48, delay: 0.06, buf: this.crackle });
+        this.tone(P, { f: 88, f2: 28, t: 0.38, v: 0.52, type: 'sine', cut: 220, atk: 0.008, delay: 0.52 });
+        this.burst(P, { f: 1800, f2: 340, q: 0.7, t: 0.48, v: 0.48, delay: 0.5 });
+        this.burst(P, { f: 2600, f2: 700, q: 1.0, t: 0.36, v: 0.32, delay: 0.54, buf: this.crackle });
+      }
     }
   }
 
   horn() { if (!this.ctx || !this.on) return; for (const [f, d] of [[146.8, 0], [220, 0.02], [293.7, 0.55]]) setTimeout(() => this.tone({ g: 1, p: 0 }, { f, f2: f * 0.997, t: 1.5, v: 0.17, cut: 1100 }), d * 1000); }
 
-  update(cam, rig, heat, paused) {
+  victory() {
+    if (!this.ctx || !this.on) return;
+    // Resonant triumphal brass/horn chord fanfare (stereo-detuned orchestral D-major fifths & octave resolution)
+    const fanfare = [
+      [146.8, 0.0, 2.8, 0.16, 950, -0.22],
+      [147.2, 0.01, 2.8, 0.14, 950, 0.22],
+      [220.0, 0.06, 2.6, 0.14, 1250, -0.32],
+      [293.7, 0.12, 0.48, 0.16, 1550, 0.0],
+      [370.0, 0.54, 0.44, 0.16, 1750, -0.15],
+      [440.0, 0.94, 0.52, 0.18, 1950, 0.15],
+      [587.3, 1.38, 2.2, 0.17, 2200, -0.24],
+      [588.9, 1.39, 2.2, 0.15, 2200, 0.24],
+      [440.0, 1.38, 2.1, 0.13, 1700, 0.32],
+      [370.0, 1.40, 2.1, 0.12, 1600, -0.32],
+      [293.7, 1.40, 2.2, 0.14, 1300, 0.0],
+    ];
+    for (const [f, delay, t, v, cut, p] of fanfare) {
+      this.tone({ g: 1, p }, { f, f2: f * 0.998, t, v, type: 'sawtooth', cut, atk: 0.06, delay });
+    }
+    // Distant rising battle-cheer wash across the valley stereo field
+    this.burst({ g: 1, p: -0.45 }, { f: 520, f2: 860, q: 1.8, t: 3.1, v: 0.24, delay: 0.55, atk: 1.15 });
+    this.burst({ g: 1, p: 0.45 }, { f: 610, f2: 980, q: 1.9, t: 3.2, v: 0.24, delay: 0.68, atk: 1.2 });
+    this.burst({ g: 1, p: 0.0 }, { f: 1150, f2: 1750, q: 2.2, t: 2.9, v: 0.16, delay: 0.85, atk: 1.05 });
+    this.burst({ g: 1, p: 0.0 }, { f: 340, f2: 460, q: 1.1, t: 3.3, v: 0.22, delay: 0.6, atk: 1.1 });
+  }
+
+  update(cam, rig, heat, paused, fireHeat = 0) {
     this.cam = cam.position; this.right.x = Math.cos(rig.now.yaw); this.right.z = -Math.sin(rig.now.yaw);
     if (!this.ctx) return;
     const n = this.ctx.currentTime, near = 40 / (40 + rig.now.dist), h = paused ? 0 : Math.min(1, heat / 90);
     this.wind.g.gain.setTargetAtTime(0.035 + 0.09 * (1 - near), n, 0.4);
     this.roar.g.gain.setTargetAtTime(h * 0.34 * (0.25 + near), n, 0.25);
     this.clash.g.gain.setTargetAtTime(h * h * 0.09 * near, n, 0.25);
+    const fh = paused ? 0 : Math.min(1, Math.sqrt(Math.max(0, fireHeat) / 8));
+    const fireNear = 0.25 + 0.75 * near;
+    this.fireLoop.g.gain.setTargetAtTime(fh * 0.26 * fireNear, n, 0.28);
+    this.fireLoop.b.frequency.setTargetAtTime(180 + fh * 190, n, 0.35);
+    this.fireCrackle.g.gain.setTargetAtTime(fh * 0.22 * fireNear, n, 0.22);
+    this.fireCrackle.b.frequency.setTargetAtTime(2100 + fh * 1200, n, 0.35);
   }
 }

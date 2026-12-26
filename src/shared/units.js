@@ -1,5 +1,5 @@
 // Unit catalogue. Lengths are metres, speeds m/s. Humans are 1.8 m; everything else is scaled against them.
-export const T = { LEGION: 0, ARCHER: 1, CAVALRY: 2, ELEPHANT: 3, ANT: 4, SPIDER: 5, WOLF: 6, GORILLA: 7, GIANT: 8, ZOMBIE: 9, DRAGON: 10, WIZARD: 11 };
+export const T = { LEGION: 0, ARCHER: 1, CAVALRY: 2, ELEPHANT: 3, ANT: 4, SPIDER: 5, WOLF: 6, GORILLA: 7, GIANT: 8, ZOMBIE: 9, DRAGON: 10, WIZARD: 11, CATAPULT: 12, BALLISTA: 13, BANNER: 14 };
 
 const u = (o) => ({ run: o.speed * 1.4, aggro: 24, fear: 0, morale: 100, fearless: false, armor: 0, gap: 1.15, cling: null, dieT: 1.1, ...o });
 
@@ -16,7 +16,11 @@ export const UNITS = [
   u({ key: 'zombie', name: 'Zombie', plural: 'Zombies', size: '1.75 m', tip: 'Never flees. Anything it bites and kills rises again on its side, dragons included.', r: 0.35, h: 1.75, hp: 130, dmg: 18, reach: 0.95, cd: 1.15, speed: 1.35, run: 2.5, mass: 1, fearless: true, fear: 0.25, gap: 1.2, aggro: 30 }),
   u({ key: 'dragon', name: 'Dragon', plural: 'Dragons', size: '22 m wingspan', tip: 'Strafes dense formations with fire, lands to maul, takes off again.', r: 2.4, h: 4.2, hp: 4200, dmg: 130, reach: 4.2, cd: 1.7, speed: 5, run: 17, mass: 90, armor: 0.35, fearless: true, fear: 2.2, gap: 17, aggro: 200, dieT: 2.0, cling: [1.2, 0.8, 2.8, 3.0] }),
   u({ key: 'wizard', name: 'Wizard', plural: 'Wizards', size: '1.8 m', tip: 'Fireballs, chain lightning, a ward dome that stops missiles. Blinks out of danger.', r: 0.36, h: 1.85, hp: 95, dmg: 12, reach: 1.0, cd: 1.2, speed: 2.9, run: 4.2, mass: 0.9, aggro: 52, morale: 110, gap: 2.2 }),
+  u({ key: 'catapult', name: 'Catapult', plural: 'Catapults', size: '3.6 m', tip: 'Hurls blazing pitch pots across the valley that burst into roaring fireballs.', r: 1.55, h: 2.8, hp: 520, dmg: 125, reach: 2.2, cd: 4.1, speed: 1.35, run: 1.9, mass: 42, armor: 0.3, fearless: true, gap: 5.6, aggro: 115, dieT: 1.6, cling: [0.9, 0.5, 2.2, 1.4] }),
+  u({ key: 'ballista', name: 'Ballista', plural: 'Ballistas', size: '2.6 m', tip: 'Fires heavy iron siege bolts that pierce shields, elephants, giants and dragons.', r: 1.15, h: 1.9, hp: 380, dmg: 165, reach: 1.8, cd: 2.5, speed: 1.55, run: 2.2, mass: 24, armor: 0.25, fearless: true, gap: 4.4, aggro: 105, dieT: 1.4, cling: [0.7, 0.4, 1.5, 1.0] }),
+  u({ key: 'banner', name: 'Standard', plural: 'Standards', size: '2.8 m', tip: 'Carries the golden legion eagle, rallying nearby allies with iron morale and battle fervor.', r: 0.42, h: 2.6, hp: 220, dmg: 30, reach: 1.45, cd: 0.9, speed: 2.9, run: 4.5, mass: 1.3, armor: 0.3, morale: 160, fearless: true, gap: 1.5, aggro: 32 }),
 ];
+export const UNIT_COUNT = UNITS.length;
 
 export const TEAMS = [
   { key: 'crimson', name: 'Crimson', color: '#e02b22' },
@@ -27,9 +31,9 @@ export const TEAMS = [
 
 export const CLIP = { IDLE: 0, WALK: 1, RUN: 2, ATTACK: 3, SPECIAL: 4, GUARD: 5, ROOF: 6, DIE: 7, AIR: 8, RISE: 9, FLY: 10, TAUNT: 11 };
 export const CLIP_COUNT = 12;
-export const FLAG = { UNDEAD: 1, BURN: 2, HIT: 4, WEB: 8, VENOM: 16, FLEE: 32, DEAD: 64, AIR: 128, FROZEN: 256 };
-export const EV = { HIT: 1, DEATH: 2, BLAST: 3, BOLT: 4, FIRE: 5, DUST: 6, SHOOT: 7, STICK: 8, CORPSE: 9, BLINK: 10, RISE: 11, ROAR: 12, TREE: 13, SPLASH: 14, SWING: 15, CAST: 16 };
-export const PK = { ARROW: 0, PILUM: 1, ROCK: 2, BOULDER: 3, FIREBALL: 4, WEB: 5, METEOR: 6 };
+export const FLAG = { UNDEAD: 1, BURN: 2, HIT: 4, WEB: 8, VENOM: 16, FLEE: 32, DEAD: 64, AIR: 128, FROZEN: 256, BUFF: 1024 };
+export const EV = { HIT: 1, DEATH: 2, BLAST: 3, BOLT: 4, FIRE: 5, DUST: 6, SHOOT: 7, STICK: 8, CORPSE: 9, BLINK: 10, RISE: 11, ROAR: 12, TREE: 13, SPLASH: 14, SWING: 15, CAST: 16, TREE_FALL: 17, DEBRIS: 18, STEP: 19 };
+export const PK = { ARROW: 0, PILUM: 1, ROCK: 2, BOULDER: 3, FIREBALL: 4, WEB: 5, METEOR: 6, PITCH: 7, BOLT_HV: 8 };
 export const ESTRIDE = 11;  // floats per event
 export const USTRIDE = 12;  // floats per unit in a snapshot: x y z yaw | pitch roll type team | flags clip time uid
 export const PSTRIDE = 7;   // x y z vx vy vz kind

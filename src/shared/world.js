@@ -16,6 +16,7 @@ export class World {
   constructor(seed = 7) {
     this.height = new Float32Array(N * N);
     this.mask = new Uint8Array(MASK * MASK * 4); // R scorch, G trample, B lava, A snow
+    this.blood = new Uint8Array(MASK * MASK);    // persistent arterial blood / battle stain mask
     this.generate(seed);
   }
 
@@ -27,12 +28,15 @@ export class World {
     this.fords = [];
     this.lake = null;
     this.mask.fill(0);
+    this.blood.fill(0);
     this.bridge = null;
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) this.height[j * N + i] = this.base(i * STEP - HALF, j * STEP - HALF);
     this.treeX = []; this.treeZ = []; this.treeS = []; this.treeK = []; this.treeOn = [];
     this.rockX = []; this.rockZ = []; this.rockS = []; this.rockOn = [];
+    this.landmarks = []; this.landmarkCols = [];
     this.treeCells = Array.from({ length: PG * PG }, () => null);
     this.rockCells = Array.from({ length: PG * PG }, () => null);
+    this.placeLandmarks(r);
     this.scatter(r);
   }
 
@@ -88,6 +92,47 @@ export class World {
     }
   }
 
+  stampBlood(x, z, r, amount = 95, soft = 0.65) {
+    const B = this.blood, i0 = clamp(Math.floor(x + HALF - r), 0, MASK - 1), i1 = clamp(Math.ceil(x + HALF + r), 0, MASK - 1);
+    const j0 = clamp(Math.floor(z + HALF - r), 0, MASK - 1), j1 = clamp(Math.ceil(z + HALF + r), 0, MASK - 1);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const d = Math.hypot(i + 0.5 - HALF - x, j + 0.5 - HALF - z) / r;
+      if (d >= 1) continue;
+      const k = j * MASK + i;
+      B[k] = clamp(B[k] + amount * (1 - smooth(1 - soft, 1, d)), 0, 255);
+    }
+  }
+
+  toppleTree(id) { if (id >= 0 && id < this.treeOn.length) this.treeOn[id] = 0; }
+
+  // Procedural Roman valley landmarks along the scenic flanks (never obstructing central deployment/clash)
+  placeLandmarks(r) {
+    const addCol = (x, z, rad) => this.landmarkCols.push({ x, z, r: rad });
+    const tryPlace = (kind, x, z, yaw, scale, cols) => {
+      if (Math.max(Math.abs(x), Math.abs(z)) > LIMIT - 12) return;
+      this.landmarks.push({ kind, x, z, yaw, scale });
+      const c = Math.cos(yaw), s = Math.sin(yaw);
+      for (const [lx, lz, lr] of cols) addCol(x + lx * c + lz * s, z - lx * s + lz * c, lr * scale);
+    };
+    // 1. Weathered Roman ruined archway & colonnade on the northwest flank ridge
+    const rx1 = -78 - r() * 18, rz1 = -52 - r() * 14, ry1 = 0.25 + (r() - 0.5) * 0.4;
+    tryPlace('arch', rx1, rz1, ry1, 1.0, [[-4.2, 0, 1.2], [4.2, 0, 1.2], [-8.8, 0.4, 0.85], [8.8, -0.3, 0.85]]);
+    // 2. Ruined hilltop stone watchtower on the northeast rise
+    const rx2 = 82 + r() * 18, rz2 = -62 - r() * 16, ry2 = -0.4 + (r() - 0.5) * 0.5;
+    tryPlace('tower', rx2, rz2, ry2, 1.0, [[0, 0, 3.6]]);
+    // 3. Ancient standing stone monolith circle on the southwest edge
+    const rx3 = -88 - r() * 14, rz3 = 64 + r() * 16;
+    const monoCols = [];
+    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2 + 0.3; monoCols.push([Math.cos(a) * 6.8, Math.sin(a) * 6.8, 0.9]); }
+    tryPlace('stones', rx3, rz3, r() * 6.28, 1.0, monoCols);
+    // 4. Low mossy Roman boundary wall ruin on the southeast flank
+    const rx4 = 84 + r() * 16, rz4 = 58 + r() * 16, ry4 = 0.55 + (r() - 0.5) * 0.4;
+    tryPlace('wall', rx4, rz4, ry4, 1.0, [[-6.5, 0, 1.0], [-2.5, 0, 1.0], [2.5, 0, 1.0], [6.5, 0, 1.0]]);
+    // 5. Flanking war-camp palisade stakes & banner poles on far west & east edges
+    tryPlace('camp', -116, 4 + (r() - 0.5) * 18, 0.12, 1.0, [[0, -6, 0.9], [0, 0, 0.9], [0, 6, 0.9]]);
+    tryPlace('camp', 116, -6 + (r() - 0.5) * 18, Math.PI - 0.12, 1.0, [[0, -6, 0.9], [0, 0, 0.9], [0, 6, 0.9]]);
+  }
+
   cell(x, z) { return clamp((z + HALF) / PCELL | 0, 0, PG - 1) * PG + clamp((x + HALF) / PCELL | 0, 0, PG - 1); }
 
   addTree(x, z, s, k) {
@@ -118,6 +163,9 @@ export class World {
       const x = (r() - 0.5) * (SIZE - 12), z = (r() - 0.5) * (SIZE - 12), d = Math.max(Math.abs(x), Math.abs(z));
       const h = this.h(x, z), pick = r(), size = r();
       if (h < 1.0 || this.slope(x, z) > 0.62) continue;
+      let nearLm = false;
+      for (const lc of this.landmarkCols) if ((lc.x - x) ** 2 + (lc.z - z) ** 2 < (lc.r + 5.5) ** 2) { nearLm = true; break; }
+      if (nearLm) continue;
       let f = fbm(x * 0.014 + 50, z * 0.014 + 20, 3) * 2.1 - 0.28;
       f = Math.max(f, smooth(178, 215, d) * 0.8);
       // keep a broad open valley plain for large land battles, with wooded flanks and hills

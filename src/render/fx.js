@@ -8,7 +8,7 @@ import {
 } from 'three/tsl';
 import { EV, PK, PSTRIDE, T, TEAMS, UNITS } from '../shared/units.js';
 
-const CAP = 24576, R = Math.random, TAU = 6.2832;
+const CAP = 24576, CAP_DEB = 600, LIGHT_COUNT = 6, R = Math.random, TAU = 6.2832;
 
 export class Fx {
   constructor(scene, noise, sky, world) {
@@ -233,8 +233,78 @@ export class Fx {
     this.domes = mk(new THREE.SphereGeometry(7, 40, 20), dm, 64, false); this.domes.renderOrder = 9;
 
     this.M = new THREE.Matrix4(); this.Q = new THREE.Quaternion(); this.P = new THREE.Vector3(); this.S = new THREE.Vector3(); this.D = new THREE.Vector3(); this.Z = new THREE.Vector3(0, 0, 1);
-    this.flash = new THREE.PointLight('#ff9040', 0, 60, 1.6); scene.add(this.flash);
+    this.Y = new THREE.Vector3(0, 1, 0); this._E = new THREE.Euler(); this._Q2 = new THREE.Quaternion(); this._N = new THREE.Vector3(); this._fwd = new THREE.Vector3(); this._col = new THREE.Color();
+
+    // 6-light dynamic fire & spell lighting pool
+    this.lights = [];
+    for (let i = 0; i < LIGHT_COUNT; i++) {
+      const l = new THREE.PointLight('#ff9040', 0, 48, 1.6);
+      scene.add(l);
+      this.lights.push({ light: l, intensity: 0, base: 0, decayRate: 8, phase: i * 1.13, warm: true });
+    }
+    this.flash = this.lights[0].light;
+    this.fireHeat = 0;
     this.teamC = TEAMS.map((t) => new THREE.Color(t.color));
+
+    // Physical 3D ballistic battle debris: battered curved shields/armor plates & jagged wood/stone chunks
+    const shieldDebrisGeo = () => {
+      const geo = new THREE.BoxGeometry(0.46, 0.62, 0.036, 4, 3, 1);
+      const p = geo.attributes.position, C = new Float32Array(p.count * 3);
+      for (let i = 0; i < p.count; i++) {
+        let px = p.getX(i), py = p.getY(i), pz = p.getZ(i);
+        const nx = px / 0.23, ny = py / 0.31;
+        // Gently curved scutum profile with slightly tapered/battered corners and central boss
+        const taper = 1 - 0.14 * ny * ny;
+        px *= taper;
+        const curve = -0.095 * nx * nx;
+        const boss = Math.exp(-(nx * nx * 4.5 + ny * ny * 4.5)) * (pz > 0 ? 0.042 : 0.01);
+        const dent = Math.sin(px * 19 + py * 13) * 0.008;
+        p.setXYZ(i, px, py, pz + curve + boss + dent);
+        const edge = Math.max(Math.abs(nx), Math.abs(ny));
+        const shade = edge > 0.85 ? 0.68 : boss > 0.018 ? 1.05 : 0.94;
+        C[i * 3] = shade; C[i * 3 + 1] = shade; C[i * 3 + 2] = shade;
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(C, 3));
+      geo.computeVertexNormals();
+      return geo;
+    };
+    const woodDebrisGeo = () => {
+      const geo = new THREE.BoxGeometry(0.54, 0.085, 0.145, 3, 1, 2);
+      const p = geo.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        let px = p.getX(i), py = p.getY(i), pz = p.getZ(i);
+        const end = Math.abs(px) / 0.27;
+        const jag = 1 - 0.34 * end * end + 0.16 * Math.sin(px * 17 + pz * 23);
+        const twist = Math.sin(px * 9.5 + py * 14) * 0.018;
+        p.setXYZ(i, px * (0.92 + 0.14 * Math.cos(pz * 25 + py * 19)), py * jag + twist, pz * (0.78 + 0.3 * Math.sin(px * 13 - py * 11)));
+      }
+      geo.computeVertexNormals();
+      return geo;
+    };
+    const mkDebris = (geo, mat, isShield) => {
+      const m = new THREE.InstancedMesh(geo, mat, CAP_DEB);
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.count = 0; m.visible = false; m.frustumCulled = false;
+      m.castShadow = false; m.receiveShadow = true;
+      const initCol = new THREE.Color(isShield ? '#cccccc' : '#6e4c2e');
+      for (let i = 0; i < CAP_DEB; i++) m.setColorAt(i, initCol);
+      m.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      m.instanceColor.needsUpdate = true;
+      scene.add(m);
+      return {
+        mesh: m, isShield, head: 0, count: 0, movingN: 0, dirty: false,
+        x: new Float32Array(CAP_DEB), y: new Float32Array(CAP_DEB), z: new Float32Array(CAP_DEB),
+        vx: new Float32Array(CAP_DEB), vy: new Float32Array(CAP_DEB), vz: new Float32Array(CAP_DEB),
+        rx: new Float32Array(CAP_DEB), ry: new Float32Array(CAP_DEB), rz: new Float32Array(CAP_DEB),
+        wx: new Float32Array(CAP_DEB), wy: new Float32Array(CAP_DEB), wz: new Float32Array(CAP_DEB),
+        sx: new Float32Array(CAP_DEB), sy: new Float32Array(CAP_DEB), sz: new Float32Array(CAP_DEB),
+        bounces: new Uint8Array(CAP_DEB), moving: new Uint8Array(CAP_DEB), movingIdx: new Int16Array(CAP_DEB),
+      };
+    };
+    this._debShieldPool = mkDebris(shieldDebrisGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.42 }), true);
+    this._debWoodPool = mkDebris(woodDebrisGeo(), new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0.04 }), false);
+    this.debrisShields = this._debShieldPool.mesh;
+    this.debrisWood = this._debWoodPool.mesh;
   }
 
   emit(x, y, z, vx, vy, vz, life, r, g, b, add, s0, s1, grav, mode = 0, delay = 0) {
@@ -261,6 +331,7 @@ export class Fx {
   }
 
   flame(x, y, z, s, k, life = 0.72) {
+    this.fireHeat = Math.min(25, this.fireHeat + Math.min(0.6, s * k * 0.015));
     // Roaring turbulent fire tongues
     for (let q = this.n(x, y, z, k); q > 0; q--) {
       this.emit(
@@ -320,11 +391,18 @@ export class Fx {
         const a = R() * TAU, v = 2.2 + R() * r * 2.2, pebble = R() < 0.3;
         this.emit(x + Math.cos(a) * r * 0.25, y + 0.22, z + Math.sin(a) * r * 0.25, Math.cos(a) * v, 3.5 + R() * (5.2 + r * 1.3), Math.sin(a) * v, 0.95 + R() * 0.95, pebble ? 0.34 : 0.14, pebble ? 0.3 : 0.095, pebble ? 0.25 : 0.058, 0, 0.1 + R() * 0.16, 0.08, -14.5, q & 1);
       }
+      // Physical 3D stone chips hurled out by heavy boulder / slam impacts
+      const chips = Math.min(8, Math.max(3, Math.round(r * 1.6)));
+      for (let q = this.n(x, y, z, chips); q > 0; q--) {
+        const a = R() * TAU, v = 2.5 + R() * (3.2 + r * 1.4);
+        this.spawnDebris(x + Math.cos(a) * r * 0.25, gy + 0.25, z + Math.sin(a) * r * 0.25, Math.cos(a) * v, 4.2 + R() * (4.5 + r), Math.sin(a) * v, 2, 0);
+      }
       return;
     }
 
     const big = kind === 3 ? 2.5 : 1;
     const K = kind === 1 ? [2.2, 3.0, 6.0] : [5.2, 2.15, 0.46];
+    if (kind === 0 || kind === 3) this.fireHeat = Math.min(25, this.fireHeat + (kind === 3 ? 6.0 : 1.8));
 
     // Expanding horizontal ground shockwave ring (incandescent blast front + trailing dust wave)
     this.emit(x, gy, z, 0, 0.08, 0, 0.46 * Math.sqrt(big), K[0] * 1.2, K[1] * 1.2, K[2] * 1.2, 1, r * 0.5, r * (kind === 3 ? 4.4 : 3.3), 0, 3);
@@ -367,10 +445,141 @@ export class Fx {
         this.emit(x + Math.cos(a) * r * 0.2, y + 0.2, z + Math.sin(a) * r * 0.2, Math.cos(a) * v, 3.8 + R() * (4.2 + r * 1.2), Math.sin(a) * v, 0.85 + R() * 0.85, 0.12, 0.085, 0.055, 0, 0.1 + R() * 0.13, 0.07, -14.8, 1);
       }
     }
-    this.light(x, y + r * 0.65, z, kind === 1 ? '#8fb4ff' : '#ff8630', r * 220 * big);
+    if (kind === 3) {
+      for (let q = this.n(x, y, z, 10); q > 0; q--) {
+        const a = R() * TAU, v = 4.5 + R() * r * 1.6;
+        this.spawnDebris(x + Math.cos(a) * r * 0.3, gy + 0.4, z + Math.sin(a) * r * 0.3, Math.cos(a) * v, 6.5 + R() * 7.5, Math.sin(a) * v, 2, 0);
+      }
+    }
+    this.light(x, y + r * 0.65, z, kind === 1 ? '#8fb4ff' : '#ff8630', r * 220 * big, kind === 3 ? 3.2 : 6.5);
   }
 
-  light(x, y, z, c, i) { if (i < this.flash.intensity) return; this.flash.position.set(x, y, z); this.flash.color.set(c); this.flash.intensity = i; this.flash.distance = 32 + Math.sqrt(i); }
+  light(x, y, z, col, intensity, decayRate = 8) {
+    if (!(intensity > 0)) return;
+    const tc = this._col.set(col);
+    const warm = tc.r > tc.b + 0.15;
+    // Reuse/boost an active nearby light of similar hue to prevent flicker-popping on continuous flames
+    for (let i = 0; i < LIGHT_COUNT; i++) {
+      const s = this.lights[i];
+      if (s.intensity <= 1) continue;
+      const lp = s.light.position;
+      const dx = lp.x - x, dy = lp.y - y, dz = lp.z - z;
+      if (dx * dx + dy * dy + dz * dz < 49) {
+        const lc = s.light.color;
+        if (Math.abs(lc.r - tc.r) + Math.abs(lc.g - tc.g) + Math.abs(lc.b - tc.b) < 0.7) {
+          const w = Math.min(0.6, intensity / (s.intensity + intensity + 1));
+          lp.set(lp.x + (x - lp.x) * w, lp.y + (y - lp.y) * w, lp.z + (z - lp.z) * w);
+          lc.lerp(tc, 0.35);
+          s.intensity = Math.max(s.intensity, intensity);
+          s.base = Math.max(s.base, intensity);
+          s.decayRate = Math.min(s.decayRate, decayRate);
+          s.warm = warm;
+          s.light.distance = 28 + Math.sqrt(s.intensity);
+          return;
+        }
+      }
+    }
+    // Allocate the dimmest / inactive slot in the 6-light pool
+    let best = this.lights[0];
+    for (let i = 1; i < LIGHT_COUNT; i++) if (this.lights[i].intensity < best.intensity) best = this.lights[i];
+    if (best.intensity > intensity) return;
+    best.light.position.set(x, y, z);
+    best.light.color.copy(tc);
+    best.intensity = intensity;
+    best.base = intensity;
+    best.decayRate = decayRate;
+    best.warm = warm;
+    best.light.intensity = intensity;
+    best.light.distance = 28 + Math.sqrt(intensity);
+  }
+
+  spawnDebris(x, y, z, vx, vy, vz, kind = 0, team = 0) {
+    const isShield = kind === 0;
+    const pool = isShield ? this._debShieldPool : this._debWoodPool;
+    const i = pool.head;
+    pool.head = (pool.head + 1) % CAP_DEB;
+    if (pool.count < CAP_DEB) pool.count++;
+    pool.x[i] = x; pool.y[i] = Math.max(y, this.w.ground(x, z) + 0.08); pool.z[i] = z;
+    pool.vx[i] = vx; pool.vy[i] = vy; pool.vz[i] = vz;
+    pool.rx[i] = R() * TAU; pool.ry[i] = R() * TAU; pool.rz[i] = R() * TAU;
+    pool.wx[i] = (R() - 0.5) * 14; pool.wy[i] = (R() - 0.5) * 12; pool.wz[i] = (R() - 0.5) * 14;
+    if (isShield) {
+      const sc = 0.88 + R() * 0.26;
+      pool.sx[i] = sc; pool.sy[i] = sc; pool.sz[i] = sc;
+      const tc = this.teamC[(team | 0) & 3] || this.teamC[0];
+      const v = 0.84 + R() * 0.22;
+      this._col.setRGB(tc.r * v, tc.g * v, tc.b * v);
+    } else if (kind === 2) {
+      // Rugged stone chip
+      pool.sx[i] = 0.36 + R() * 0.36; pool.sy[i] = 0.95 + R() * 0.75; pool.sz[i] = 0.75 + R() * 0.65;
+      const g = 0.36 + R() * 0.18;
+      this._col.setRGB(g * 1.03, g, g * 0.94);
+    } else {
+      // Jagged wood/bark splinter or broken timber plank
+      pool.sx[i] = 0.75 + R() * 0.85; pool.sy[i] = 0.72 + R() * 0.58; pool.sz[i] = 0.65 + R() * 0.62;
+      const g = 0.82 + R() * 0.36;
+      this._col.setRGB(0.38 * g, 0.25 * g, 0.13 * g);
+    }
+    pool.mesh.setColorAt(i, this._col);
+    pool.mesh.instanceColor.needsUpdate = true;
+    pool.bounces[i] = 0;
+    if (!pool.moving[i]) { pool.moving[i] = 1; pool.movingIdx[pool.movingN++] = i; }
+    this._E.set(pool.rx[i], pool.ry[i], pool.rz[i]);
+    this.Q.setFromEuler(this._E);
+    this.M.compose(this.P.set(pool.x[i], pool.y[i], pool.z[i]), this.Q, this.S.set(pool.sx[i], pool.sy[i], pool.sz[i]));
+    pool.mesh.setMatrixAt(i, this.M);
+    pool.mesh.count = pool.count;
+    pool.mesh.visible = true;
+    pool.dirty = true;
+  }
+
+  _stepDebris(pool, dt) {
+    if (pool.movingN === 0) {
+      if (pool.dirty) { pool.mesh.instanceMatrix.needsUpdate = true; pool.dirty = false; }
+      return;
+    }
+    const { x, y, z, vx, vy, vz, rx, ry, rz, wx, wy, wz, sx, sy, sz, bounces, moving, movingIdx, mesh, isShield } = pool;
+    const grav = -15.5;
+    for (let k = pool.movingN - 1; k >= 0; k--) {
+      const i = movingIdx[k];
+      vy[i] += grav * dt;
+      x[i] += vx[i] * dt; y[i] += vy[i] * dt; z[i] += vz[i] * dt;
+      rx[i] += wx[i] * dt; ry[i] += wy[i] * dt; rz[i] += wz[i] * dt;
+      const gy = this.w.ground(x[i], z[i]);
+      const restH = gy + (isShield ? 0.055 : 0.045 * sy[i]);
+      if (y[i] <= restH) {
+        y[i] = restH;
+        if (bounces[i] === 0 && Math.abs(vy[i]) > 1.8) {
+          bounces[i] = 1;
+          vy[i] = Math.abs(vy[i]) * (0.28 + R() * 0.14);
+          vx[i] *= 0.44; vz[i] *= 0.44;
+          wx[i] *= 0.52; wy[i] *= 0.52; wz[i] *= 0.52;
+        } else {
+          // Settle flat onto local terrain slope and disable further CPU updates
+          const dhx = this.w.ground(x[i] + 0.45, z[i]) - this.w.ground(x[i] - 0.45, z[i]);
+          const dhz = this.w.ground(x[i], z[i] + 0.45) - this.w.ground(x[i], z[i] - 0.45);
+          this._N.set(-dhx / 0.9, 1, -dhz / 0.9).normalize();
+          const baseAxis = isShield ? this.Z : this.Y;
+          this.Q.setFromUnitVectors(baseAxis, this._N);
+          this._Q2.setFromAxisAngle(baseAxis, ry[i]);
+          this.Q.multiply(this._Q2);
+          this.M.compose(this.P.set(x[i], y[i], z[i]), this.Q, this.S.set(sx[i], sy[i], sz[i]));
+          mesh.setMatrixAt(i, this.M);
+          moving[i] = 0;
+          movingIdx[k] = movingIdx[--pool.movingN];
+          continue;
+        }
+      }
+      this._E.set(rx[i], ry[i], rz[i]);
+      this.Q.setFromEuler(this._E);
+      this.M.compose(this.P.set(x[i], y[i], z[i]), this.Q, this.S.set(sx[i], sy[i], sz[i]));
+      mesh.setMatrixAt(i, this.M);
+    }
+    mesh.count = pool.count;
+    mesh.visible = pool.count > 0;
+    mesh.instanceMatrix.needsUpdate = true;
+    pool.dirty = false;
+  }
 
   event(t, e, o) {
     const x = e[o + 1], y = e[o + 2], z = e[o + 3], a = e[o + 4], b = e[o + 5], c = e[o + 6], d = e[o + 7];
@@ -447,6 +656,17 @@ export class Fx {
           this.emit(x + Math.cos(k) * u.r * 0.4, gy + 0.14, z + Math.sin(k) * u.r * 0.4, Math.cos(k) * v, 0.4 + R() * 0.8, Math.sin(k) * v, 0.8 + R() * 0.7, 0.44, 0.36, 0.26, 0, 0.25 * u.r + 0.16, 0.95 * u.r + 0.42, -0.35, 0, 0.25 + R() * 0.2);
         }
       }
+      if (a === T.CATAPULT || a === T.BALLISTA) {
+        // Shatter destroyed siege engine into physical broken timber planks & flying wood splinters
+        for (let q = this.n(x, y, z, 7) + 2; q > 0; q--) {
+          const k = R() * TAU, v = 2.4 + R() * 4.8;
+          this.spawnDebris(x + (R() - 0.5) * u.r, by, z + (R() - 0.5) * u.r, Math.cos(k) * v, 3.8 + R() * 5.2, Math.sin(k) * v, 1, 0);
+        }
+        for (let q = this.n(x, y, z, 14); q > 0; q--) {
+          const k = R() * TAU, v = 3.0 + R() * 6.5;
+          this.emit(x, by, z, Math.cos(k) * v, 2.5 + R() * 5.5, Math.sin(k) * v, 0.75 + R() * 0.65, 0.34, 0.22, 0.11, 0, 0.08 + R() * 0.07, 0.03, -14, 1);
+        }
+      }
     } else if (t === EV.BLAST) {
       this.blast(x, y, z, a, b);
       if (b === 0 || b === 3 || b === 1) { this.w.stampMask(x, z, a * 1.15, 0, b === 1 ? 90 : 150); this.maskDirty = true; }
@@ -454,8 +674,9 @@ export class Fx {
       const gl = d === 1;
       this.bolt(x, y, z, a, b, c, gl ? 0.78 : 0.14, gl ? [5, 6.2, 11.5] : [2.4, 3.8, 8.5], gl ? 0.38 : 0.24);
       if (gl) this.bolt(x, y, z, a, b, c, 0.42, [6.5, 7.5, 12.5], 0.22);
-      this.light(a, b + 1, c, '#a8c4ff', gl ? 5000 : 420);
+      this.light(a, b + 1, c, '#a8c4ff', gl ? 5000 : 420, gl ? 7 : 12);
     } else if (t === EV.FIRE) {
+      this.fireHeat = Math.min(25, this.fireHeat + 1.4);
       // Multi-layered roaring dragon breath inferno: white-gold jet core + billowing flame tongues + curling dark smoke + embers + ground fire
       const L = Math.hypot(a, b, c);
       for (let q = this.n(x, y, z, 8) + 2; q > 0; q--) {
@@ -486,7 +707,7 @@ export class Fx {
         const f = 0.55 + R() * 0.5, sh = 0.065 + R() * 0.035;
         this.emit(x + a * f, y + b * f + 0.9, z + c * f, (R() - 0.5) * 3.4, 2.6 + R() * 2.4, (R() - 0.5) * 3.4, 2.3 + R() * 1.3, sh, sh * 0.93, sh * 0.88, 0, 1.4, 5.2, 0.7);
       }
-      this.light(x + a * 0.65, y + b * 0.65 + 1.8, z + c * 0.65, '#ff7824', 950);
+      this.light(x + a * 0.65, y + b * 0.65 + 1.8, z + c * 0.65, '#ff7824', 950, 7.5);
       this.w.stampMask(x + a, z + c, 4.0, 0, 28); this.maskDirty = true;
       this.flame(x + a, y + b, z + c, 2.6, 5, 1.35);
     } else if (t === EV.DUST) {
@@ -494,9 +715,50 @@ export class Fx {
     } else if (t === EV.SPLASH) {
       for (let q = this.n(x, 0, z, 5 + a * 6); q > 0; q--) { const k = R() * TAU, v = 0.6 + R() * a; this.emit(x + Math.cos(k) * a * 0.3, 0.05, z + Math.sin(k) * a * 0.3, Math.cos(k) * v, 1.5 + R() * 2 * Math.sqrt(a), Math.sin(k) * v, 0.5 + R() * 0.3, 0.72, 0.8, 0.85, 0, 0.1, 0.35, -9); }
     } else if (t === EV.STICK) {
-      const m = this.stuck, i = this.stuckN++ % 2600; this.D.set(a, b, c).normalize(); this.Q.setFromUnitVectors(this.Z, this.D);
-      const L = d === PK.PILUM ? 1.8 : 0.78; this.P.set(x, y, z).addScaledVector(this.D, -L * 0.32);
-      this.M.compose(this.P, this.Q, this.S.set(1, 1, L)); m.setMatrixAt(i, this.M); m.count = Math.max(m.count, i + 1); m.instanceMatrix.needsUpdate = true;
+      const m = this.stuck, i = this.stuckN++ % 2600;
+      this.D.set(a, b, c);
+      if (this.D.lengthSq() > 1e-8) this.D.normalize(); else this.D.set(0, -1, 0);
+      this.Q.setFromUnitVectors(this.Z, this.D);
+      const hv = d === PK.BOLT_HV;
+      const L = hv ? 2.4 : d === PK.PILUM ? 1.8 : 0.78;
+      const W = hv ? 1.65 : d === PK.PILUM ? 1.15 : 1;
+      this.P.set(x, y, z).addScaledVector(this.D, -L * (hv ? 0.28 : 0.32));
+      this.M.compose(this.P, this.Q, this.S.set(W, W, L)); m.setMatrixAt(i, this.M); m.count = Math.max(m.count, i + 1); m.instanceMatrix.needsUpdate = true;
+      if (hv) this.dust(x, this.w.ground(x, z), z, 0.85, 5, 1.1);
+    } else if (t === EV.TREE_FALL) {
+      // Snapping trunk: flying bark/wood splinters + 3D debrisWood chunks + torn green leaves + snap & fall dust
+      const sc = e[o + 8] > 0 ? e[o + 8] : 1;
+      const gy = this.w.ground(x, z);
+      const dl = Math.hypot(b, c);
+      const fx = dl > 1e-4 ? b / dl : Math.cos(R() * TAU), fz = dl > 1e-4 ? c / dl : Math.sin(R() * TAU);
+      const pine = (d | 0) === 0;
+      for (let q = this.n(x, y, z, 7) + 2; q > 0; q--) {
+        const k = R() * TAU, sp = 2.0 + R() * 4.5 * sc;
+        this.spawnDebris(x + (R() - 0.5) * 0.5, gy + 0.7 * sc + R() * 0.8, z + (R() - 0.5) * 0.5, Math.cos(k) * sp + fx * 1.6, 3.2 + R() * 4.8 * Math.sqrt(sc), Math.sin(k) * sp + fz * 1.6, 1, 0);
+      }
+      for (let q = this.n(x, y, z, 18); q > 0; q--) {
+        const k = R() * TAU, sp = 2.5 + R() * 6.0;
+        this.emit(x + (R() - 0.5) * 0.4, gy + 0.6 + R() * 1.4 * sc, z + (R() - 0.5) * 0.4, Math.cos(k) * sp + fx * 2.0, 2.2 + R() * 5.2, Math.sin(k) * sp + fz * 2.0, 0.7 + R() * 0.65, 0.3, 0.19, 0.095, 0, 0.075 + R() * 0.06, 0.025, -13.5, 1);
+      }
+      for (let q = this.n(x, y, z, 28); q > 0; q--) {
+        const along = R() * 4.5 * sc, k = R() * TAU, rad = R() * 1.8 * sc;
+        const lr = pine ? 0.09 + R() * 0.06 : 0.16 + R() * 0.12;
+        const lg = pine ? 0.24 + R() * 0.1 : 0.34 + R() * 0.14;
+        const lb = pine ? 0.08 + R() * 0.04 : 0.07 + R() * 0.05;
+        this.emit(
+          x + fx * along + Math.cos(k) * rad, gy + (2.0 + R() * 3.4) * sc, z + fz * along + Math.sin(k) * rad,
+          fx * (1.4 + R() * 2.2) + (R() - 0.5) * 2.4, 0.5 + R() * 1.8, fz * (1.4 + R() * 2.2) + (R() - 0.5) * 2.4,
+          1.3 + R() * 1.4, lr, lg, lb, 0, 0.16 + R() * 0.18, 0.12 + R() * 0.14, -2.4, 0, R() * 0.28,
+        );
+      }
+      this.dust(x, gy, z, 1.3 * sc, 9, 1.2);
+      // Delayed crown-impact turf dust along fall direction
+      for (let q = this.n(x + fx * 3.8 * sc, gy, z + fz * 3.8 * sc, 10); q > 0; q--) {
+        const k = R() * TAU, v = 1.2 + R() * 2.4 * sc;
+        this.emit(x + fx * (3.2 + R() * 2.0) * sc, gy + 0.18, z + fz * (3.2 + R() * 2.0) * sc, Math.cos(k) * v, 0.8 + R() * 1.5, Math.sin(k) * v, 1.1 + R() * 0.9, 0.44, 0.36, 0.26, 0, 0.55 * sc, 2.2 * sc, -0.35, 0, 0.5 + R() * 0.22);
+      }
+    } else if (t === EV.DEBRIS) {
+      this.spawnDebris(x, y, z, a, b, c, d | 0, e[o + 8] | 0);
     } else if (t === EV.BLINK) {
       for (let q = 0; q < 34; q++) { const k = R() * TAU, h = R() * 2; this.emit(x + Math.cos(k) * 0.6, y - 1 + h, z + Math.sin(k) * 0.6, Math.cos(k + 1.5) * 2, 1 + R() * 2, Math.sin(k + 1.5) * 2, 0.5 + R() * 0.5, 1.6, 0.9, 3.6, 1, 0.16, 0.03, 0); }
     } else if (t === EV.CAST) {
@@ -512,7 +774,9 @@ export class Fx {
     for (let i = 0, o = 0; i < n; i++, o += PSTRIDE) {
       const k = P[o + 6], vx = P[o + 3], vy = P[o + 4], vz = P[o + 5];
       const x = P[o] - vx * back, y = P[o + 1] - vy * back, z = P[o + 2] - vz * back;
-      this.D.set(vx, vy, vz).normalize(); this.Q.setFromUnitVectors(this.Z, this.D); this.P.set(x, y, z);
+      this.D.set(vx, vy, vz);
+      if (this.D.lengthSq() > 1e-8) this.D.normalize(); else this.D.set(0, 0, 1);
+      this.Q.setFromUnitVectors(this.Z, this.D); this.P.set(x, y, z);
       if (k <= PK.PILUM) {
         if (a < 3000) this.arrows.setMatrixAt(a++, this.M.compose(this.P, this.Q, k ? this.S.set(1.2, 1.2, 1.9) : this.S.set(1, 1, 0.85)));
         // Subtle kinetic speed-glint trail on nearby fast arrows/pila
@@ -520,20 +784,63 @@ export class Fx {
           const d2 = (x - this.cam.x) ** 2 + (y - this.cam.y) ** 2 + (z - this.cam.z) ** 2;
           if (d2 < 2200) this.emit(x - this.D.x * 0.3, y - this.D.y * 0.3, z - this.D.z * 0.3, vx * 0.45, vy * 0.45, vz * 0.45, 0.11, 0.94, 0.9, 0.8, 0.65, k ? 0.032 : 0.022, 0.005, 0, 1);
         }
+      } else if (k === PK.BOLT_HV) {
+        // Heavy ballista iron siege bolt: scaled thick & long with supersonic wind-streak glint
+        if (a < 3000) this.arrows.setMatrixAt(a++, this.M.compose(this.P, this.Q, this.S.set(1.7, 1.7, 2.5)));
+        if (dt > 0) {
+          if (this.n(x, y, z, 2.4) > 0) {
+            this.emit(
+              x - this.D.x * 0.9, y - this.D.y * 0.9, z - this.D.z * 0.9,
+              vx * 0.32 + (R() - 0.5) * 0.8, vy * 0.32 + (R() - 0.5) * 0.8, vz * 0.32 + (R() - 0.5) * 0.8,
+              0.16 + R() * 0.08, 1.45, 1.52, 1.65, 0.82, 0.068, 0.012, 0, 1,
+            );
+          }
+          if (R() < 0.55 && this.n(x, y, z, 1.2) > 0) {
+            this.emit(
+              x - this.D.x * 1.15, y - this.D.y * 1.15, z - this.D.z * 1.15,
+              (R() - 0.5) * 1.1, 0.25 + R() * 0.4, (R() - 0.5) * 1.1,
+              0.26 + R() * 0.18, 0.78, 0.82, 0.88, 0.3, 0.11, 0.42, 0.1, 0,
+            );
+          }
+        }
+      } else if (k === PK.PITCH) {
+        // Catapult flaming pitch pot: larger molten core + roaring flame plume + thick dark oil smoke + dripping pitch embers
+        if (f < 300) this.fire.setMatrixAt(f++, this.M.compose(this.P, this.Q, this.S.setScalar(0.58)));
+        if (dt > 0) {
+          this.fireHeat = Math.min(25, this.fireHeat + dt * 2.2);
+          this.flame(x, y, z, 1.45, 7, 0.62);
+          for (let m = this.n(x, y, z, 3.2); m > 0; m--) {
+            const sh = 0.045 + R() * 0.035;
+            this.emit(
+              x - this.D.x * 0.45 + (R() - 0.5) * 0.35, y - this.D.y * 0.45 + (R() - 0.5) * 0.35, z - this.D.z * 0.45 + (R() - 0.5) * 0.35,
+              -vx * 0.1 + (R() - 0.5) * 1.6, 1.1 + R() * 1.4, -vz * 0.1 + (R() - 0.5) * 1.6,
+              1.55 + R() * 1.1, sh, sh * 0.92, sh * 0.86, 0, 0.48, 2.15, 0.72,
+            );
+          }
+          for (let m = this.n(x, y, z, 3.6); m > 0; m--) {
+            this.emit(
+              x + (R() - 0.5) * 0.35, y - 0.15, z + (R() - 0.5) * 0.35,
+              vx * 0.2 + (R() - 0.5) * 2.2, vy * 0.15 - (1.2 + R() * 2.5), vz * 0.2 + (R() - 0.5) * 2.2,
+              0.55 + R() * 0.55, 6.0, 2.35, 0.42, 1, 0.075, 0.018, -11.5, 1,
+            );
+          }
+          this.light(x, y, z, '#ff741e', 260, 10);
+        }
       } else if (k === PK.FIREBALL || k === PK.METEOR) {
         const met = k === PK.METEOR, q = met ? 3.2 : 0.35;
         if (f < 300) this.fire.setMatrixAt(f++, this.M.compose(this.P, this.Q, this.S.setScalar(q)));
         if (dt > 0) {
+          this.fireHeat = Math.min(25, this.fireHeat + dt * (met ? 6.0 : 1.4));
           this.flame(x, y, z, met ? 6.2 : 0.95, met ? 26 : 5, met ? 0.72 : 0.52);
           if (met) {
             for (let m = 0; m < 2; m++) this.emit(x + (R() - 0.5) * 2.5, y + (R() - 0.5) * 2.5, z + (R() - 0.5) * 2.5, -vx * 0.08 + (R() - 0.5) * 3.5, 1.4 + R() * 1.5, -vz * 0.08 + (R() - 0.5) * 3.5, 3.2 + R() * 1.4, 0.075, 0.068, 0.065, 0, 3.2, 10.5, 0.5);
             for (let m = this.n(x, y, z, 6); m > 0; m--) this.emit(x + (R() - 0.5) * 3, y + (R() - 0.5) * 3, z + (R() - 0.5) * 3, -vx * 0.25 + (R() - 0.5) * 9, -vy * 0.25 + (R() - 0.5) * 9, -vz * 0.25 + (R() - 0.5) * 9, 0.6 + R() * 0.6, 6.2, 2.8, 0.6, 1, 0.16, 0.03, -6, 1);
-            this.light(x, y, z, '#ff8030', 5500);
+            this.light(x, y, z, '#ff8030', 5500, 9);
           } else {
             // Billowing dark smoke trail & streaming embers behind fireballs
             if (this.n(x, y, z, 2) > 0) this.emit(x, y, z, -vx * 0.12 + (R() - 0.5) * 1.4, 0.8 + R() * 1.0, -vz * 0.12 + (R() - 0.5) * 1.4, 1.1 + R() * 0.7, 0.085, 0.078, 0.074, 0, 0.34, 1.4, 0.6);
             for (let m = this.n(x, y, z, 2.5); m > 0; m--) this.emit(x, y, z, -vx * 0.22 + (R() - 0.5) * 3.2, -vy * 0.22 + (R() - 0.5) * 3.2, -vz * 0.22 + (R() - 0.5) * 3.2, 0.35 + R() * 0.35, 5.8, 2.6, 0.55, 1, 0.055, 0.012, -5, 1);
-            this.light(x, y, z, '#ff8028', 110);
+            this.light(x, y, z, '#ff8028', 110, 11);
           }
         }
       } else if (k === PK.WEB) {
@@ -549,24 +856,84 @@ export class Fx {
   setDomes(list) { this.domes.count = Math.min(64, list.length / 3); this.domes.visible = this.domes.count > 0; for (let i = 0; i < this.domes.count; i++) this.domes.setMatrixAt(i, this.M.makeTranslation(list[i * 3], list[i * 3 + 1], list[i * 3 + 2])); if (this.domes.count) this.domes.instanceMatrix.needsUpdate = true; }
   begin(simTime, cam) { this.now = simTime; this.time.value = simTime; this.cam = cam.position; }
 
-  // Subtle sunlit atmospheric dust motes & valley haze wisps around low cinematic camera shots
-  ambient(dt, cam, sky) {
-    if (this.quality < 0.7 || dt <= 0) return;
+  // Sunlit atmospheric dust motes (low camera) & wind-blown drifting valley embers + ash flakes during fiery battles
+  ambient(dt, cam, sky, fireHeat = 0) {
+    if (dt <= 0) return;
     const h = cam.position.y - this.w.h(cam.position.x, cam.position.z);
-    if (h > 36) return;
-    this.moteAcc = (this.moteAcc || 0) + dt * (this.quality * 16);
-    const sc = sky.u.sun.value;
-    while (this.moteAcc >= 1) {
-      this.moteAcc -= 1;
-      const a = R() * TAU, rad = 3 + R() * 24;
-      const mx = cam.position.x + Math.cos(a) * rad, mz = cam.position.z + Math.sin(a) * rad;
-      const my = Math.max(0.4, this.w.h(mx, mz)) + 0.4 + R() * 9;
-      this.emit(mx, my, mz, 0.6 + (R() - 0.5) * 0.5, 0.08 + (R() - 0.5) * 0.14, 0.25 + (R() - 0.5) * 0.5, 2.8 + R() * 2.4, sc.r * 1.4, sc.g * 1.25, sc.b * 0.95, 0.75, 0.035 + R() * 0.04, 0.055 + R() * 0.05, 0.02);
+    if (this.quality >= 0.7 && h <= 36) {
+      this.moteAcc = (this.moteAcc || 0) + dt * (this.quality * 16);
+      const sc = sky.u.sun.value;
+      while (this.moteAcc >= 1) {
+        this.moteAcc -= 1;
+        const a = R() * TAU, rad = 3 + R() * 24;
+        const mx = cam.position.x + Math.cos(a) * rad, mz = cam.position.z + Math.sin(a) * rad;
+        const my = Math.max(0.4, this.w.h(mx, mz)) + 0.4 + R() * 9;
+        this.emit(mx, my, mz, 0.6 + (R() - 0.5) * 0.5, 0.08 + (R() - 0.5) * 0.14, 0.25 + (R() - 0.5) * 0.5, 2.8 + R() * 2.4, sc.r * 1.4, sc.g * 1.25, sc.b * 0.95, 0.75, 0.035 + R() * 0.04, 0.055 + R() * 0.05, 0.02);
+      }
+    }
+    const heat = Math.max(fireHeat, this.fireHeat);
+    if (heat > 0.4 && this.quality >= 0.5) {
+      const fInt = Math.min(1, (heat - 0.4) / 4.5);
+      this.emberAcc = (this.emberAcc || 0) + dt * this.quality * (5 + 24 * fInt);
+      cam.getWorldDirection(this._fwd);
+      const reach = Math.min(Math.max(12, h * 0.9), 64);
+      const cx = cam.position.x + this._fwd.x * reach;
+      const cz = cam.position.z + this._fwd.z * reach;
+      const spread = 14 + reach * 0.65;
+      while (this.emberAcc >= 1) {
+        this.emberAcc -= 1;
+        const a = R() * TAU, rad = Math.sqrt(R()) * spread;
+        const ex = cx + Math.cos(a) * rad, ez = cz + Math.sin(a) * rad;
+        const gy = Math.max(0.2, this.w.h(ex, ez));
+        const ey = gy + 0.8 + R() * (10 + reach * 0.35);
+        if (R() < 0.64) {
+          // Glowing orange-red floating cinders carried on the valley wind
+          const hot = R();
+          this.emit(
+            ex, ey, ez,
+            2.4 + (R() - 0.5) * 1.8, 0.65 + R() * 1.45, 0.95 + (R() - 0.5) * 1.6,
+            2.1 + R() * 2.2, 5.4 + hot * 1.4, 1.5 + hot * 1.2, 0.28 + hot * 0.18, 1,
+            0.055 + R() * 0.065, 0.015, 0.18, R() < 0.55 ? 1 : 0,
+          );
+        } else {
+          // Dark curling ash flakes drifting across the smoky battlefield
+          const sh = 0.06 + R() * 0.055;
+          this.emit(
+            ex, ey + 1.5, ez,
+            1.9 + (R() - 0.5) * 1.5, -0.25 + (R() - 0.5) * 0.75, 0.8 + (R() - 0.5) * 1.4,
+            2.6 + R() * 2.4, sh, sh * 0.94, sh * 0.88, 0,
+            0.09 + R() * 0.11, 0.16 + R() * 0.14, -0.08, 0,
+          );
+        }
+      }
     }
   }
 
   end(dt) {
-    this.flash.intensity *= Math.exp(-dt * 9); if (this.flash.intensity < 1) this.flash.intensity = 0;
+    const safeDt = Math.max(0, dt || 0);
+    // Smoothly decay all 6 dynamic lights with subtle fire-flicker modulation on warm lights
+    for (let i = 0; i < LIGHT_COUNT; i++) {
+      const s = this.lights[i];
+      if (s.intensity > 0) {
+        s.intensity *= Math.exp(-safeDt * s.decayRate);
+        if (s.intensity < 1) {
+          s.intensity = 0; s.base = 0; s.light.intensity = 0;
+        } else {
+          const flick = s.warm ? (0.88 + 0.12 * Math.sin(this.now * 28 + s.phase)) : 1;
+          s.light.intensity = s.intensity * flick;
+          s.light.distance = 28 + Math.sqrt(s.intensity);
+        }
+      }
+    }
+    this.fireHeat *= Math.exp(-safeDt * 0.45);
+    if (this.fireHeat < 1e-4) this.fireHeat = 0;
+
+    // Step only currently airborne/bouncing 3D debris pieces (zero CPU cost for resting debris)
+    if (safeDt > 0) {
+      this._stepDebris(this._debShieldPool, safeDt);
+      this._stepDebris(this._debWoodPool, safeDt);
+    }
+
     this.stuck.visible = this.stuck.count > 0;
     if (this.hi >= 0) {
       if (this.ib.updateRanges.length > 40) { this.ib.clearUpdateRanges(); this.ib.addUpdateRange(0, CAP * 16); }
@@ -575,5 +942,15 @@ export class Fx {
     }
   }
 
-  clear() { this.stuckN = 0; this.stuck.count = 0; for (let i = 0; i < CAP; i++) this.arr[i * 16 + 3] = -1e6; this.lo = 0; this.hi = CAP - 1; }
+  clear() {
+    this.stuckN = 0; this.stuck.count = 0; this.stuck.visible = false;
+    this.fireHeat = 0;
+    for (let i = 0; i < LIGHT_COUNT; i++) { const s = this.lights[i]; s.intensity = 0; s.base = 0; s.light.intensity = 0; }
+    for (const p of [this._debShieldPool, this._debWoodPool]) {
+      p.head = 0; p.count = 0; p.movingN = 0; p.dirty = false; p.moving.fill(0);
+      p.mesh.count = 0; p.mesh.visible = false;
+    }
+    for (let i = 0; i < CAP; i++) this.arr[i * 16 + 3] = -1e6;
+    this.lo = 0; this.hi = CAP - 1;
+  }
 }
