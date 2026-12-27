@@ -8,8 +8,8 @@ import { mulberry, clamp, hash2 } from '../shared/noise.js';
 const F = () => new Float32Array(CAP), I = () => new Int32Array(CAP), B = () => new Uint8Array(CAP);
 const G = 9.81, PI2 = Math.PI * 2, TAU_WRAP = (a) => { while (a > Math.PI) a -= PI2; while (a < -Math.PI) a += PI2; return a; };
 // metres travelled per animation loop
-const STRIDE_W = [1.5, 1.5, 2.6, 3.6, 0.42, 1.5, 1.3, 1.9, 6.4, 1.1, 4.4, 1.4, 2.8, 2.4, 1.5];
-const STRIDE_R = [2.5, 2.5, 5.2, 6.4, 0.55, 2.0, 2.6, 3.4, 8.2, 1.6, 6, 2.4, 3.6, 3.2, 2.5];
+const STRIDE_W = [1.5, 1.5, 2.75, 3.9, 0.24, 0.72, 1.0, 1.6, 6.4, 1.1, 4.4, 1.4, 2.9, 2.25, 1.5];
+const STRIDE_R = [2.5, 2.5, 5.45, 6.9, 0.32, 0.96, 2.0, 2.85, 8.2, 1.6, 6, 2.4, 3.75, 3.0, 2.5];
 const EMPTY = 0, ALIVE = 1, DYING = 2, NO_TEAM = 255, FACTION_MASK = (1 << FACTION_MAX) - 1;
 const HUMAN = new Uint8Array(UNIT_COUNT); HUMAN[T.LEGION] = HUMAN[T.ARCHER] = HUMAN[T.ZOMBIE] = HUMAN[T.WIZARD] = HUMAN[T.BANNER] = 1;
 const QUAD = new Uint8Array(UNIT_COUNT); QUAD[T.CAVALRY] = QUAD[T.ELEPHANT] = QUAD[T.ANT] = QUAD[T.SPIDER] = QUAD[T.WOLF] = QUAD[T.GORILLA] = QUAD[T.DRAGON] = QUAD[T.CATAPULT] = QUAD[T.BALLISTA] = 1;

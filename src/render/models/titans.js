@@ -6,6 +6,7 @@ import { S, C, TAU, mix, ss, gait, WALK4 } from './beasts-common.js';
 
 // ---------------------------------------------------------------- gorilla (Silverback War-Ape)
 export const gorilla = {
+  scale: 0.84,
   skeleton() {
     const s = new Skeleton()
       .bone('hips', null, 0, 0.72, -0.42)

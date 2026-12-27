@@ -103,22 +103,20 @@ export function buildUI({ S, A, battle, portraits, SCENARIOS, QUALITY }) {
         const info = factionInfo(i, ffa);
         b.style.background = info.color;
         b.style.flexGrow = ci / tot;
-        const vis = i < nFac && (ci > 0 || (A.live && API.seen[i]));
-        if (ci > 0) API.seen[i] = true;
+        const vis = i < nFac && ci > 0;
         const key = `${ffa ? 1 : 0}|${vis ? 1 : 0}|${ci}|${st.undead[i] || 0}|${st.kills?.[i] || 0}`;
         if (f.dataset.k === key) continue;
         f.dataset.k = key;
         f.hidden = !vis;
         if (!vis) continue;
         f.style.setProperty('--c', info.color);
-        f.classList.toggle('dead', !ci);
+        f.classList.remove('dead');
         $('b', f).textContent = ci.toLocaleString();
         const turned = (st.undead[i] || 0) - (st.byType[i * UNIT_COUNT + T.ZOMBIE] || 0);
         const undTag = turned > 0 ? (ffa && i === T.ZOMBIE ? ` (+${turned.toLocaleString()} turned)` : `, ${st.undead[i].toLocaleString()} undead`) : '';
         $('span', f).textContent = info.name + undTag;
         $('ul', f).innerHTML = UNITS.map((u, t) => [u, st.byType[i * UNIT_COUNT + t] || 0]).filter((q) => q[1]).map(([u, n]) => `<li>${u.plural}<span style="color:inherit">${n.toLocaleString()}</span></li>`).join('') + (st.kills[i] ? `<li>Kills<span style="color:inherit">${st.kills[i].toLocaleString()}</span></li>` : '');
       }
-      if (!A.engaged && sum === 0) API.seen = [];
       if (hintUntil && performance.now() > hintUntil) { hintUntil = 0; hintEl.classList.add('quiet'); }
     },
   };
