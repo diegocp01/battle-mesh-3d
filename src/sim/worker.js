@@ -14,7 +14,7 @@ export function createHost(reply) {
       const P = m.P && m.P.length >= sim.projectiles * PSTRIDE ? m.P : new Float32Array((sim.projectiles + 128) * PSTRIDE);
       sim.write(U, P);
       const E = sim.events.slice(0, sim.eventCount * ESTRIDE); sim.clearEvents();
-      reply({ U, P, E, hi: sim.hi, pn: sim.projectiles, time: sim.time, n: m.n, seq: m.seq, fighting: sim.fighting, count: sim.count.slice(), kills: sim.kills.slice(), byType: sim.byType.slice(), undead: sim.undead.slice(), ms: (performance.now() - t0) / Math.max(1, m.n) }, [U.buffer, P.buffer, E.buffer]);
+      reply({ U, P, E, hi: sim.hi, pn: sim.projectiles, time: sim.time, n: m.n, seq: m.seq, fighting: sim.fighting, count: sim.count.slice(), kills: sim.kills.slice(), byType: sim.byType.slice(), undead: sim.undead.slice(), killsByType: sim.killsByType.slice(), fireKills: sim.fireKills.slice(), blastKills: sim.blastKills.slice(), rallies: sim.rallies.slice(), ms: (performance.now() - t0) / Math.max(1, m.n) }, [U.buffer, P.buffer, E.buffer]);
     }
   };
 }

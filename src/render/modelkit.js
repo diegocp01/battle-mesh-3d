@@ -528,36 +528,101 @@ export class Kit {
       return;
     }
     const R = Math.min(0.42, Math.max(0.055, H * 0.068)), invR = 1 / R, R2 = R * R;
-    const grid = new Map();
-    const key = (x, y, z) => ((x + 512) * 1024 + (y + 512)) * 1024 + (z + 512);
-    // Stride sampling for huge meshes to keep bake <2ms per model
-    const step = n > 6000 ? 2 : 1;
+    const MAX_PER_CELL = 16;
+    const step = n > 14000 ? 4 : n > 6000 ? 2 : 1;
+    const occW = step === 4 ? 0.34 : step === 2 ? 0.28 : 0.25;
+    const maxSamples = Math.ceil(n / step);
+
+    // Fixed-size open-addressed spatial hash table with flat intrusive sample buckets (zero GC)
+    let tableSize = 512;
+    while (tableSize < maxSamples * 2) tableSize <<= 1;
+    const mask = tableSize - 1;
+    const keys = new Int32Array(tableSize);
+    keys.fill(-1);
+    const head = new Int32Array(tableSize);
+    const cnt = new Uint8Array(tableSize);
+    const sPos = new Float32Array(maxSamples * 3);
+    const sPid = new Int32Array(maxSamples);
+    const sNext = new Int32Array(maxSamples);
+    let sc = 0;
+
     for (let i = 0; i < n; i += step) {
-      const cx = Math.floor(P[i * 3] * invR), cy = Math.floor(P[i * 3 + 1] * invR), cz = Math.floor(P[i * 3 + 2] * invR);
-      const k = key(cx, cy, cz);
-      let b = grid.get(k); if (!b) { b = []; grid.set(k, b); }
-      if (b.length < 28) b.push(i);
+      const i3 = i * 3;
+      const px = P[i3], py = P[i3 + 1], pz = P[i3 + 2];
+      const cx = Math.floor(px * invR) | 0, cy = Math.floor(py * invR) | 0, cz = Math.floor(pz * invR) | 0;
+      const k = ((cx + 512) & 1023) | (((cy + 512) & 1023) << 10) | (((cz + 512) & 1023) << 20);
+      let h = (Math.imul(k, 0x9e3779b1) >>> 0) & mask;
+      let kh = keys[h];
+      while (kh !== -1 && kh !== k) {
+        h = (h + 1) & mask;
+        kh = keys[h];
+      }
+      if (kh === -1) {
+        keys[h] = k;
+        head[h] = -1;
+      }
+      if (cnt[h] < MAX_PER_CELL) {
+        cnt[h]++;
+        const s = sc++;
+        const s3 = s * 3;
+        sPos[s3] = px; sPos[s3 + 1] = py; sPos[s3 + 2] = pz;
+        sPid[s] = PT[i];
+        sNext[s] = head[h];
+        head[h] = s;
+      }
     }
+
+    // For very dense LOD 0 meshes (>15k verts), compute exact neighbor AO on every 2nd vertex
+    // and reuse within the same part & tight spatial radius while keeping exact per-vertex hemi/ground AO
+    const evalStride = n > 15000 ? 2 : 1;
+    const reuseR2 = R2 * 0.2;
+    const invGroundH = 1 / (H * 0.18);
+    let prevPid = -1, prevOcc = 0, lpx = 0, lpy = 0, lpz = 0;
+
     for (let i = 0; i < n; i++) {
-      const px = P[i * 3], py = P[i * 3 + 1], pz = P[i * 3 + 2];
-      const nx = N[i * 3], ny = N[i * 3 + 1], nz = N[i * 3 + 2], pid = PT[i];
-      const cx = Math.floor(px * invR), cy = Math.floor(py * invR), cz = Math.floor(pz * invR);
+      const i3 = i * 3;
+      const px = P[i3], py = P[i3 + 1], pz = P[i3 + 2];
+      const nx = N[i3], ny = N[i3 + 1], nz = N[i3 + 2], pid = PT[i];
       let occ = 0;
-      for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const b = grid.get(key(cx + dx, cy + dy, cz + dz));
-        if (!b) continue;
-        for (let m = 0; m < b.length; m++) {
-          const j = b[m];
-          if (PT[j] === pid) continue;
-          const vx = P[j * 3] - px, vy = P[j * 3 + 1] - py, vz = P[j * 3 + 2] - pz;
-          const d2 = vx * vx + vy * vy + vz * vz;
-          if (d2 >= R2 || d2 < 1e-8) continue;
-          const d = Math.sqrt(d2), dp = (vx * nx + vy * ny + vz * nz) / d;
-          if (dp > 0.06) occ += (1 - d * invR) * dp * 0.22;
+      const canReuse = evalStride > 1 && (i & 1) === 1 && pid === prevPid &&
+        ((px - lpx) * (px - lpx) + (py - lpy) * (py - lpy) + (pz - lpz) * (pz - lpz)) < reuseR2;
+      if (canReuse) {
+        occ = prevOcc;
+      } else {
+        const cx = Math.floor(px * invR) | 0, cy = Math.floor(py * invR) | 0, cz = Math.floor(pz * invR) | 0;
+        outer: for (let dz = -1; dz <= 1; dz++) {
+          const kz = ((cz + dz + 512) & 1023) << 20;
+          for (let dy = -1; dy <= 1; dy++) {
+            const kyz = kz | (((cy + dy + 512) & 1023) << 10);
+            for (let dx = -1; dx <= 1; dx++) {
+              const k = kyz | ((cx + dx + 512) & 1023);
+              let h = (Math.imul(k, 0x9e3779b1) >>> 0) & mask;
+              let kh = keys[h];
+              while (kh !== -1 && kh !== k) {
+                h = (h + 1) & mask;
+                kh = keys[h];
+              }
+              if (kh === -1) continue;
+              for (let s = head[h]; s !== -1; s = sNext[s]) {
+                if (sPid[s] === pid) continue;
+                const s3 = s * 3;
+                const vx = sPos[s3] - px, vy = sPos[s3 + 1] - py, vz = sPos[s3 + 2] - pz;
+                const d2 = vx * vx + vy * vy + vz * vz;
+                if (d2 >= R2 || d2 < 1e-8) continue;
+                const dotN = vx * nx + vy * ny + vz * nz;
+                if (dotN <= 0 || dotN * dotN <= 0.0036 * d2) continue;
+                const d = Math.sqrt(d2);
+                occ += (1 - d * invR) * (dotN / d);
+              }
+              if (occ > 18) break outer;
+            }
+          }
         }
+        occ *= occW;
+        prevPid = pid; prevOcc = occ; lpx = px; lpy = py; lpz = pz;
       }
       const hemi = 0.8 + 0.2 * (ny * 0.5 + 0.5);
-      const ground = 0.82 + 0.18 * clamp01((py - minY) / (H * 0.18));
+      const ground = 0.82 + 0.18 * clamp01((py - minY) * invGroundH);
       const contact = 1 / (1 + occ * 1.15);
       S[i * 4 + 3] = Math.max(0.28, clamp01(S[i * 4 + 3] * hemi * ground * (0.38 + 0.62 * contact)));
     }
