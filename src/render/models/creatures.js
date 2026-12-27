@@ -12,6 +12,7 @@ const ANT_L = [
 ];
 
 export const ant = {
+  scale: 0.52,
   skeleton() {
     const s = new Skeleton()
       .bone('body', null, 0, 0.21, 0)
@@ -219,6 +220,7 @@ const SPI_L = [
 ];
 
 export const spider = {
+  scale: 0.46,
   skeleton() {
     const s = new Skeleton()
       .bone('body', null, 0, 0.52, 0.1)
@@ -429,6 +431,7 @@ export const spider = {
 
 // ---------------------------------------------------------------- dire war-wolf
 export const wolf = {
+  scale: 0.76,
   skeleton() {
     const s = new Skeleton()
       .bone('body', null, 0, 0.62, 0)

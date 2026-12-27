@@ -108,6 +108,7 @@ function siegeCrew(k, b, ox, oz, yaw = 0, reachZ = 0.24, reachY = 1.02) {
 // 1. CATAPULT — Heavy Roman Onager / Mangonel Catapult (T.CATAPULT = 12)
 // ============================================================================
 export const catapult = {
+  scale: 1.04,
   skeleton() {
     return new Skeleton()
       .bone('base', null, 0, 0.55, 0)
@@ -424,6 +425,7 @@ export const catapult = {
 // 2. BALLISTA — Heavy Roman Scorpio / Torsion Ballista (T.BALLISTA = 13)
 // ============================================================================
 export const ballista = {
+  scale: 0.94,
   skeleton() {
     return new Skeleton()
       .bone('base', null, 0, 0.5, 0)

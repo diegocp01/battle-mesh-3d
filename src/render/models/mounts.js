@@ -71,6 +71,7 @@ function swallowtailPennon(k, b, p0, len, halfH, o = {}) {
 
 // ---------------------------------------------------------------- cavalry
 export const cavalry = {
+  scale: 1.05,
   skeleton() {
     const s = new Skeleton().bone('body', null, 0, 1.3, 0).bone('neck', 'body', 0, 1.5, 0.62).bone('neck2', 'neck', 0, 1.82, 0.92).bone('hhead', 'neck2', 0, 2.08, 1.08).bone('tail', 'body', 0, 1.45, -0.98).bone('tail2', 'tail', 0, 1.05, -1.18);
     for (const [n, x] of [['R', -1], ['L', 1]]) s.bone('legF' + n, 'body', x * 0.17, 1.12, 0.55).bone('legF' + n + '2', 'legF' + n, x * 0.17, 0.6, 0.57).bone('legH' + n, 'body', x * 0.18, 1.2, -0.68).bone('legH' + n + '2', 'legH' + n, x * 0.18, 0.62, -0.82);
@@ -750,6 +751,7 @@ function buildMahout(k) {
 
 // ---------------------------------------------------------------- elephant
 export const elephant = {
+  scale: 1.08,
   skeleton() {
     const s = new Skeleton().bone('body', null, 0, 2.2, 0).bone('ehead', 'body', 0, 2.85, 1.45);
     [[2.45, 2.42], [1.95, 2.58], [1.45, 2.62], [0.98, 2.58], [0.55, 2.56]].forEach(([y, z], i) => s.bone('tr' + i, i ? 'tr' + (i - 1) : 'ehead', 0, y, z));
