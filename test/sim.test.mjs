@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fight, field, createSim, T, UNITS } from './helpers.mjs';
-import { USTRIDE, PSTRIDE, ESTRIDE, MAX_UNITS, UNIT_COUNT, EV, PK, FLAG } from '../src/shared/units.js';
+import { USTRIDE, PSTRIDE, ESTRIDE, MAX_UNITS, UNIT_COUNT, EV, PK, FLAG, hpPctOf } from '../src/shared/units.js';
 
 test('zombies convert the living, dragons included', () => {
   const r = fight(T.ZOMBIE, 200, T.ARCHER, 60, 120); assert.ok(r.undead[0] > 0);
@@ -174,4 +174,131 @@ test('rally flag directs troops, battle-line spawns aligned ranks, and giants/bl
   s2.cmd({ c: 'reset' });
   assert.equal(s2.world.treeOn[tGiant], 1, 'expected reset to restore toppled tree');
   assert.equal(s2.world.treeOn[tBlast], 1, 'expected reset to restore blast-toppled tree');
+});
+
+test('hpPctOf(flags) encodes 100 for fresh units and drops accurately as units take damage with zero NaNs', () => {
+  const s = createSim(7);
+  const U = new Float32Array(MAX_UNITS * USTRIDE), P = new Float32Array(5000 * PSTRIDE);
+  s.cmd({ c: 'drop', x: 0, z: 0, type: T.ELEPHANT, team: 0, gap: 1, stroke: 1, n: 1, r: 6, exact: true, seq: 0 });
+  s.cmd({ c: 'paint', x: 5.5, z: 0, r: 3.5, type: T.LEGION, team: 1, gap: 1, stroke: 2, first: true });
+  assert.equal(s.count[0], 1);
+  assert.ok(s.count[1] >= 6);
+  s.write(U, P);
+  for (let q = 0; q < s.hi * USTRIDE; q++) assert.ok(!Number.isNaN(U[q]), `NaN in initial snapshot field ${q % USTRIDE}`);
+  for (let i = 0, o = 0; i < s.hi; i++, o += USTRIDE) {
+    if (U[o + 6] < 0) continue;
+    assert.equal(hpPctOf(U[o + 8]), 100, 'expected fresh unit hpPct to be 100');
+  }
+  s.cmd({ c: 'fight' });
+  let sawElephantDamaged = false, minElephantPct = 100;
+  for (let t = 0; t < 30 * 15; t++) {
+    s.step();
+    s.write(U, P);
+    for (let q = 0; q < s.hi * USTRIDE; q++) assert.ok(!Number.isNaN(U[q]), `NaN in unit snapshot field ${q % USTRIDE}`);
+    for (let q = 0; q < s.projectiles * PSTRIDE; q++) assert.ok(!Number.isNaN(P[q]), `NaN in projectile snapshot field ${q % PSTRIDE}`);
+    for (let i = 0, o = 0; i < s.hi; i++, o += USTRIDE) {
+      if (U[o + 6] < 0) continue;
+      const flags = U[o + 8] | 0;
+      const pct = hpPctOf(flags);
+      if (flags & FLAG.DEAD) {
+        assert.equal(pct, 0, 'expected dying unit hpPct to be 0');
+      } else {
+        assert.ok(pct >= 1 && pct <= 100, `expected living unit hpPct in 1..100, got ${pct}`);
+        if (U[o + 6] === T.ELEPHANT && pct < 100) {
+          sawElephantDamaged = true;
+          minElephantPct = Math.min(minElephantPct, pct);
+        }
+      }
+    }
+    s.clearEvents();
+  }
+  assert.ok(sawElephantDamaged && minElephantPct < 100, `expected elephant hpPct to drop below 100 under attack, min=${minElephantPct}`);
+});
+
+test('meteor and catapult blasts damage & collapse landmarks, reset restores them, and load cmd restores & fights cleanly', () => {
+  const s = createSim(7);
+  const U = new Float32Array(MAX_UNITS * USTRIDE), P = new Float32Array(5000 * PSTRIDE);
+  const lm0 = s.world.landmarks[0];
+  const lmWall = s.world.landmarks.find((l) => l.kind === 'wall') || s.world.landmarks[3];
+  assert.ok(lm0 && lmWall && !lm0.destroyed && !lmWall.destroyed);
+  for (let k = lm0.colStart; k < lm0.colStart + lm0.colCount; k++) assert.equal(s.world.landmarkCols[k].active, true);
+
+  // Place catapult duel beside the Roman wall landmark + drop a meteor onto lm0
+  s.cmd({ c: 'drop', x: lmWall.x - 42, z: lmWall.z, type: T.CATAPULT, team: 0, gap: 1, stroke: 1, n: 1, r: 8, exact: true, seq: 0 });
+  s.cmd({ c: 'drop', x: lmWall.x + 2, z: lmWall.z - 5, type: T.CATAPULT, team: 1, gap: 1, stroke: 2, n: 1, r: 8, exact: true, seq: 0 });
+  s.cmd({ c: 'fight' });
+  s.cmd({ c: 'meteor', x: lm0.x, z: lm0.z });
+
+  let sawLm0Event = false, sawLm0Collapse = false, sawWallEvent = false;
+  for (let t = 0; t < 30 * 14; t++) {
+    s.step();
+    const E = s.events;
+    for (let o = 0; o < s.eventCount * ESTRIDE; o += ESTRIDE) {
+      if (E[o] === EV.LANDMARK) {
+        for (let k = 1; k <= 8; k++) assert.ok(Number.isFinite(E[o + k]), `non-finite EV.LANDMARK field ${k}`);
+        assert.ok(Math.hypot(E[o + 6], E[o + 7]) > 0.9, 'expected unit outward direction on EV.LANDMARK');
+        if (E[o + 4] === lm0.id) {
+          sawLm0Event = true;
+          if (E[o + 5] <= 0) sawLm0Collapse = true;
+        }
+        if (E[o + 4] === lmWall.id) sawWallEvent = true;
+      }
+    }
+    s.write(U, P);
+    for (let q = 0; q < s.hi * USTRIDE; q++) assert.ok(!Number.isNaN(U[q]), `NaN in unit snapshot field ${q % USTRIDE}`);
+    for (let q = 0; q < s.projectiles * PSTRIDE; q++) assert.ok(!Number.isNaN(P[q]), `NaN in projectile snapshot field ${q % PSTRIDE}`);
+    s.clearEvents();
+  }
+  assert.ok(sawLm0Event && sawLm0Collapse, 'expected meteor blast to emit EV.LANDMARK and collapse landmark 0');
+  assert.equal(lm0.destroyed, true, 'expected landmark 0 destroyed === true');
+  assert.equal(lm0.hp, 0, 'expected landmark 0 hp === 0');
+  for (let k = lm0.colStart; k < lm0.colStart + lm0.colCount; k++) {
+    assert.equal(s.world.landmarkCols[k].active, false, 'expected collapsed landmark collider deactivated');
+  }
+  assert.ok(sawWallEvent && lmWall.hp < lmWall.maxHp, 'expected catapult pitch blast to damage wall landmark');
+
+  s.cmd({ c: 'reset' });
+  assert.equal(lm0.destroyed, false, 'expected reset to restore collapsed landmark');
+  assert.equal(lm0.hp, lm0.maxHp, 'expected reset to restore landmark hp');
+  assert.equal(lmWall.hp, lmWall.maxHp, 'expected reset to restore wall hp');
+  for (let k = lm0.colStart; k < lm0.colStart + lm0.colCount; k++) {
+    assert.equal(s.world.landmarkCols[k].active, true, 'expected reset to reactivate landmark colliders');
+  }
+
+  // Custom battle load command: validates entries, forms squads, saves for reset, and fights immediately when live
+  const customUnits = [];
+  for (let k = 0; k < 10; k++) customUnits.push([T.LEGION, 0, -9 + (k % 5) * 1.1, -2 + ((k / 5) | 0) * 1.3, Math.PI * 0.5]);
+  for (let k = 0; k < 10; k++) customUnits.push([T.WOLF, 1, 9 + (k % 5) * 1.2, -2 + ((k / 5) | 0) * 1.4, -Math.PI * 0.5]);
+  const withInvalid = [...customUnits, [999, 0, 0, 0, 0], [T.LEGION, 5, 0, 0, 0], [NaN, 0, 0, 0, 0]];
+
+  s.cmd({ c: 'load', units: withInvalid, rallies: [[24, 0], null] });
+  assert.equal(s.fighting, false);
+  assert.equal(s.count[0], 10);
+  assert.equal(s.count[1], 10);
+  assert.equal(s.rallies[0], 24);
+  assert.equal(s.rallies[1], 0);
+  assert.ok(Number.isNaN(s.rallies[2]));
+  assert.ok(s.dbg.squads().some((q) => q && q.m.length >= 6), 'expected loaded legionaries to form a squad');
+
+  s.cmd({ c: 'fight' });
+  for (let t = 0; t < 30 * 12; t++) { s.step(); s.clearEvents(); }
+  assert.ok(s.kills[0] + s.kills[1] > 0, 'expected loaded battle to fight cleanly');
+  s.cmd({ c: 'reset' });
+  assert.equal(s.count[0], 10);
+  assert.equal(s.count[1], 10);
+
+  // Loading while already live keeps fighting immediately without an extra fight command
+  s.cmd({ c: 'fight' });
+  assert.equal(s.fighting, true);
+  s.cmd({ c: 'load', units: customUnits });
+  assert.equal(s.fighting, true);
+  assert.equal(s.count[0], 10);
+  assert.equal(s.count[1], 10);
+  for (let t = 0; t < 30 * 12; t++) {
+    s.step();
+    s.write(U, P);
+    for (let q = 0; q < s.hi * USTRIDE; q++) assert.ok(!Number.isNaN(U[q]), `NaN after live load in field ${q % USTRIDE}`);
+    s.clearEvents();
+  }
+  assert.ok(s.kills[0] + s.kills[1] > 0, 'expected live-loaded units to immediately engage and draw blood');
 });

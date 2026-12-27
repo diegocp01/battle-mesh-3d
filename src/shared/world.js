@@ -17,6 +17,7 @@ export class World {
     this.height = new Float32Array(N * N);
     this.mask = new Uint8Array(MASK * MASK * 4); // R scorch, G trample, B lava, A snow
     this.blood = new Uint8Array(MASK * MASK);    // persistent arterial blood / battle stain mask
+    this.roads = new Uint8Array(MASK * MASK);    // packed-earth Roman crossroads mask
     this.generate(seed);
   }
 
@@ -29,6 +30,7 @@ export class World {
     this.lake = null;
     this.mask.fill(0);
     this.blood.fill(0);
+    this.roads.fill(0);
     this.bridge = null;
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) this.height[j * N + i] = this.base(i * STEP - HALF, j * STEP - HALF);
     this.treeX = []; this.treeZ = []; this.treeS = []; this.treeK = []; this.treeOn = [];
@@ -37,6 +39,7 @@ export class World {
     this.treeCells = Array.from({ length: PG * PG }, () => null);
     this.rockCells = Array.from({ length: PG * PG }, () => null);
     this.placeLandmarks(r);
+    this.buildRoads();
     this.scatter(r);
   }
 
@@ -107,12 +110,16 @@ export class World {
 
   // Procedural Roman valley landmarks along the scenic flanks (never obstructing central deployment/clash)
   placeLandmarks(r) {
-    const addCol = (x, z, rad) => this.landmarkCols.push({ x, z, r: rad });
+    const HP_MAP = { arch: 550, tower: 850, stones: 700, wall: 420, camp: 320 };
+    const RAD_MAP = { arch: 9.5, tower: 5.5, stones: 8.5, wall: 8.5, camp: 7.5 };
+    const addCol = (x, z, rad, lmId) => this.landmarkCols.push({ x, z, r: rad, lmId, active: true });
     const tryPlace = (kind, x, z, yaw, scale, cols) => {
       if (Math.max(Math.abs(x), Math.abs(z)) > LIMIT - 12) return;
-      this.landmarks.push({ kind, x, z, yaw, scale });
+      const id = this.landmarks.length, colStart = this.landmarkCols.length;
+      const maxHp = HP_MAP[kind] || 500;
+      this.landmarks.push({ id, kind, x, z, yaw, scale, hp: maxHp, maxHp, radius: RAD_MAP[kind] || 7, destroyed: false, colStart, colCount: cols.length });
       const c = Math.cos(yaw), s = Math.sin(yaw);
-      for (const [lx, lz, lr] of cols) addCol(x + lx * c + lz * s, z - lx * s + lz * c, lr * scale);
+      for (const [lx, lz, lr] of cols) addCol(x + lx * c + lz * s, z - lx * s + lz * c, lr * scale, id);
     };
     // 1. Weathered Roman ruined archway & colonnade on the northwest flank ridge
     const rx1 = -78 - r() * 18, rz1 = -52 - r() * 14, ry1 = 0.25 + (r() - 0.5) * 0.4;
@@ -131,6 +138,64 @@ export class World {
     // 5. Flanking war-camp palisade stakes & banner poles on far west & east edges
     tryPlace('camp', -116, 4 + (r() - 0.5) * 18, 0.12, 1.0, [[0, -6, 0.9], [0, 0, 0.9], [0, 6, 0.9]]);
     tryPlace('camp', 116, -6 + (r() - 0.5) * 18, Math.PI - 0.12, 1.0, [[0, -6, 0.9], [0, 0, 0.9], [0, 6, 0.9]]);
+  }
+
+  damageLandmark(id, dmg) {
+    const lm = this.landmarks[id];
+    if (!lm || lm.destroyed) return 0;
+    lm.hp = Math.max(0, lm.hp - dmg);
+    if (lm.hp <= 0) {
+      lm.destroyed = true;
+      for (let k = lm.colStart; k < lm.colStart + lm.colCount; k++) {
+        if (this.landmarkCols[k]) this.landmarkCols[k].active = false;
+      }
+    }
+    return lm.hp / lm.maxHp;
+  }
+
+  restoreLandmarks() {
+    for (const lm of this.landmarks) {
+      lm.hp = lm.maxHp;
+      lm.destroyed = false;
+      for (let k = lm.colStart; k < lm.colStart + lm.colCount; k++) {
+        if (this.landmarkCols[k]) this.landmarkCols[k].active = true;
+      }
+    }
+  }
+
+  // Stamp organic packed-earth Roman crossroads & wagon tracks linking the valley landmarks
+  buildRoads() {
+    const R = this.roads, { fbm } = this.n;
+    const stampPath = (ax, az, bx, bz, halfW) => {
+      const len = Math.hypot(bx - ax, bz - az), steps = Math.max(12, Math.ceil(len / 1.4));
+      const nx = -(bz - az) / (len || 1), nz = (bx - ax) / (len || 1);
+      for (let s = 0; s <= steps; s++) {
+        const u = s / steps, bend = Math.sin(u * Math.PI) * 11 * fbm(u * 2.1 + ax * 0.01, bz * 0.01, 2);
+        const cx = ax + (bx - ax) * u + nx * bend, cz = az + (bz - az) * u + nz * bend;
+        const r = halfW * (0.88 + 0.24 * Math.sin(u * 13 + ax));
+        const i0 = clamp(Math.floor(cx + HALF - r - 1), 0, MASK - 1), i1 = clamp(Math.ceil(cx + HALF + r + 1), 0, MASK - 1);
+        const j0 = clamp(Math.floor(cz + HALF - r - 1), 0, MASK - 1), j1 = clamp(Math.ceil(cz + HALF + r + 1), 0, MASK - 1);
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+          const px = i + 0.5 - HALF, pz = j + 0.5 - HALF;
+          const d = Math.hypot(px - cx, pz - cz) / r;
+          if (d >= 1.15) continue;
+          const wob = fbm(px * 0.09, pz * 0.09, 2) * 0.28;
+          const v = Math.round(clamp((1 - smooth(0.45, 1.08, d + wob)) * 235, 0, 255));
+          const k = j * MASK + i;
+          if (v > R[k]) R[k] = v;
+        }
+      }
+    };
+    const byKind = (k) => this.landmarks.filter((l) => l.kind === k);
+    const camps = byKind('camp'), arch = byKind('arch')[0], tower = byKind('tower')[0], wall = byKind('wall')[0], stones = byKind('stones')[0];
+    // Main east-west Roman military road across the valley center
+    if (camps.length >= 2) stampPath(camps[0].x + 6, camps[0].z, camps[1].x - 6, camps[1].z, 4.4);
+    else stampPath(-125, 0, 125, 0, 4.4);
+    // Diagonal northwest-to-southeast road through the central crossroads
+    if (arch && wall) stampPath(arch.x, arch.z + 6, wall.x - 4, wall.z - 5, 3.8);
+    // Winding trails to the hilltop watchtower and standing stones
+    if (tower) stampPath(18, -8, tower.x - 5, tower.z + 5, 3.1);
+    if (stones) stampPath(-16, 12, stones.x + 7, stones.z - 6, 2.8);
   }
 
   cell(x, z) { return clamp((z + HALF) / PCELL | 0, 0, PG - 1) * PG + clamp((x + HALF) / PCELL | 0, 0, PG - 1); }
@@ -166,6 +231,8 @@ export class World {
       let nearLm = false;
       for (const lc of this.landmarkCols) if ((lc.x - x) ** 2 + (lc.z - z) ** 2 < (lc.r + 5.5) ** 2) { nearLm = true; break; }
       if (nearLm) continue;
+      // Keep Roman roads clear of tree trunks
+      if (this.roads[clamp((z + HALF) | 0, 0, MASK - 1) * MASK + clamp((x + HALF) | 0, 0, MASK - 1)] > 70) continue;
       let f = fbm(x * 0.014 + 50, z * 0.014 + 20, 3) * 2.1 - 0.28;
       f = Math.max(f, smooth(178, 215, d) * 0.8);
       // keep a broad open valley plain for large land battles, with wooded flanks and hills

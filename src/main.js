@@ -6,9 +6,10 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
 import { World, HALF } from './shared/world.js';
-import { EV, TEAMS, UNITS, T } from './shared/units.js';
+import { EV, FLAG, TEAMS, UNITS, T, USTRIDE } from './shared/units.js';
 import { clamp } from './shared/noise.js';
-import { Crowd, rowOf } from './render/crowd.js';
+import { Crowd } from './render/crowd.js';
+import { makePortraits } from './render/portraits.js';
 import { Sky, noiseTexture } from './render/sky.js';
 import { Terrain } from './render/terrain.js';
 import { Props } from './render/props.js';
@@ -18,6 +19,8 @@ import { Rig } from './camera.js';
 import { Audio } from './audio.js';
 import { SCENARIOS } from './scenarios.js';
 import { buildUI } from './ui/ui.js';
+import { createOverlays, renderSparklineSvg } from './ui/overlays.js';
+import { listSaves, saveBattle, loadSave, deleteSave, encodeBattleHash, decodeBattleHash } from './storage.js';
 
 const params = new URLSearchParams(location.search), $ = (s) => document.querySelector(s), say = (t) => { $('#bootmsg').textContent = t; return new Promise((r) => setTimeout(r, 16)); };
 const QUALITY = [
@@ -69,7 +72,7 @@ async function boot() {
     pipe.needsUpdate = true;
   };
 
-  let q = QUALITY[2], auto = true, level = 2;
+  let q = QUALITY[2], auto = true, level = 2, overlays = null;
   const applyQuality = (i, manual) => {
     level = i; q = QUALITY[i]; if (manual !== undefined) auto = !manual;
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, q.dpr));
@@ -77,7 +80,7 @@ async function boot() {
     if (S.mapSize.x !== q.shadow) { S.mapSize.set(q.shadow, q.shadow); S.map?.dispose(); S.map = null; S.camera.right = 0; }
     crowd.lodBias = q.lod; fx.quality = q.fx; props.dirty = true; compose();
   };
-  const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.fov = innerWidth < innerHeight ? 58 : 44; camera.updateProjectionMatrix(); }; addEventListener('resize', resize);
+  const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.fov = innerWidth < innerHeight ? 58 : 44; camera.updateProjectionMatrix(); overlays?.resize?.(); }; addEventListener('resize', resize);
   applyQuality(params.has('q') ? +params.get('q') : 2, params.has('q')); resize();
 
   // ---- portraits, rendered from the real models with full PBR IBL ----
@@ -87,6 +90,7 @@ async function boot() {
   // ---- tools & click-1 / hold-stream troop dropping (zoom-only camera, no drag) ----
   const S = { tool: 'unit', type: T.LEGION, team: 0, r: 9, density: 3, edit: 'raise', stroke: 1, strokes: [], speed: 1 };
   let en = 1, hover = null, down = null, hold = null, lastDab = null, levelH = 0, acc = 0, lineStart = null, lineEnd = null;
+  let history = [], histT = 0, mapDirty = false;
   const { lineGroup, updateLinePreview } = makeLinePreview(scene, world);
   const rallyFlags = makeRallyFlags(scene);
   const clearRallies = () => {
@@ -108,7 +112,7 @@ async function boot() {
     else if (S.tool === 'land') {
       if (S.edit === 'meteor' || S.edit === 'bolt') { if (first) battle.cmd({ c: S.edit, x: p.x, z: p.z }); return; }
       const e = { k: S.edit, x: p.x, z: p.z, r: S.r, s: 1, n: en++, h: levelH }; world.edit(e); battle.cmd({ c: 'edit', e });
-      if (['raise', 'lower', 'level', 'river'].includes(e.k)) { terrain.refreshAt(p.x, p.z, S.r); props.dirty = true; } if (e.k === 'forest' || e.k === 'rocks' || e.k === 'clear' || e.k === 'lava') props.dirty = true; if (['lava', 'snow', 'clear'].includes(e.k)) fx.maskDirty = true;
+      if (['raise', 'lower', 'level', 'river'].includes(e.k)) { terrain.refreshAt(p.x, p.z, S.r); props.dirty = true; mapDirty = true; } if (e.k === 'forest' || e.k === 'rocks' || e.k === 'clear' || e.k === 'lava') { props.dirty = true; mapDirty = true; } if (['lava', 'snow', 'clear'].includes(e.k)) { fx.maskDirty = true; mapDirty = true; }
     }
   };
   const stroke = (p) => {
@@ -198,7 +202,7 @@ async function boot() {
   const undo = () => { const s = S.strokes.pop(); if (s) battle.cmd({ c: 'undo', stroke: s }); };
   const resetEnv = () => {
     for (const i of props.burn.keys()) world.treeOn[i] = 1;
-    props.burn.clear(); props.clearTopples?.(); props.dirty = true;
+    props.burn.clear(); props.clearTopples?.(); props.restoreLandmarks?.(); props.dirty = true;
     for (let i = 0; i < world.mask.length; i += 4) world.mask[i] = world.mask[i + 1] = 0;
     world.blood.fill(0);
     fx.maskDirty = true;
@@ -206,7 +210,91 @@ async function boot() {
     terrain.clearEffects?.();
     clearRallies();
     lineStart = lineEnd = null; lineGroup.visible = false;
+    history = []; histT = 0;
     ui.banner(''); ui.seen = [];
+    overlays?.rebuildMap?.();
+  };
+  const snapshotBattle = () => {
+    const units = [];
+    if (battle.cur) {
+      const U = battle.cur.U;
+      for (let i = 0, o = 0; i < battle.cur.hi; i++, o += USTRIDE) {
+        const type = U[o + 6];
+        if (type < 0 || (U[o + 8] & FLAG.DEAD)) continue;
+        units.push([type | 0, U[o + 7] | 0, Math.round(U[o] * 10) / 10, Math.round(U[o + 2] * 10) / 10, Math.round(U[o + 3] * 100) / 100]);
+      }
+    }
+    const rallies = [null, null, null, null];
+    const sr = battle.stats?.rallies;
+    for (let tm = 0; tm < 4; tm++) {
+      const fp = rallyFlags[tm]?.pos;
+      const rx = fp ? fp.x : sr ? sr[tm * 2] : NaN;
+      const rz = fp ? fp.z : sr ? sr[tm * 2 + 1] : NaN;
+      if (Number.isFinite(rx) && Number.isFinite(rz)) rallies[tm] = [Math.round(rx * 10) / 10, Math.round(rz * 10) / 10];
+    }
+    return { seed: world.seed, time: sky.name, units, rallies };
+  };
+  const restoreRallies = (rallies) => {
+    for (const f of rallyFlags) { f.pos = null; f.group.visible = false; }
+    if (!rallies) return;
+    const apply = (tm, x, z) => {
+      if (tm < 0 || tm > 3 || !Number.isFinite(x) || !Number.isFinite(z)) return;
+      const f = rallyFlags[tm];
+      f.pos = { x, z };
+      f.group.position.set(x, world.ground(x, z), z);
+      f.group.visible = true;
+    };
+    if (rallies.length === 8 && (rallies[0] === null || rallies[0] === undefined || typeof rallies[0] === 'number')) {
+      for (let tm = 0; tm < 4; tm++) apply(tm, rallies[tm * 2], rallies[tm * 2 + 1]);
+    } else if (Array.isArray(rallies)) {
+      for (let i = 0; i < rallies.length; i++) {
+        const r = rallies[i];
+        if (Array.isArray(r)) {
+          if (r.length >= 3) apply(r[0] | 0, r[1], r[2]);
+          else if (r.length === 2) apply(i, r[0], r[1]);
+        } else if (r && typeof r === 'object') {
+          apply(r.team ?? i, r.x, r.z);
+        }
+      }
+    }
+  };
+  const loadBattleRecord = (rec, snap = false) => {
+    if (!rec || !Array.isArray(rec.units)) return false;
+    S.strokes.length = 0;
+    resetEnv();
+    if (rec.seed !== undefined && rec.seed !== world.seed) {
+      world.generate(rec.seed);
+      battle.cmd({ c: 'world', seed: rec.seed });
+      terrain.rebuild();
+      terrain.roadsChanged?.();
+      props.burn.clear();
+      props.buildBridge();
+      props.buildLandmarks?.();
+      props.dirty = true;
+    }
+    if (rec.time && ['Dawn', 'Noon', 'Dusk', 'Night'].includes(rec.time) && sky.name !== rec.time) {
+      sky.set(rec.time, snap);
+    }
+    battle.cmd({ c: 'load', units: rec.units, rallies: rec.rallies });
+    restoreRallies(rec.rallies);
+    for (const f of rallyFlags) {
+      if (f.pos) battle.cmd({ c: 'rally', team: f.idx, x: f.pos.x, z: f.pos.z });
+    }
+    battle.cmd({ c: 'fight' });
+    A.live = true; A.won = false; A.engaged = false; A.start = performance.now();
+    battle.paused = false;
+    overlays?.rebuildMap?.();
+    if (rec.units.length > 0) {
+      let sx = 0, sz = 0;
+      for (const u of rec.units) { sx += u[2]; sz += u[3]; }
+      const cx = sx / rec.units.length, cz = sz / rec.units.length;
+      let maxR = 0;
+      for (const u of rec.units) { const r = Math.hypot(u[2] - cx, u[3] - cz); if (r > maxR) maxR = r; }
+      const dist = clamp(maxR * 1.75 + 48, 72, 220) * (innerWidth < innerHeight ? 1.25 : 1);
+      rig.set({ x: cx, z: cz, dist }, snap);
+    }
+    ui.sync();
+    return true;
   };
   const A = {
     live: true, engaged: false, won: false, start: performance.now(),
@@ -216,16 +304,50 @@ async function boot() {
     clear() { battle.cmd({ c: 'clear' }); battle.cmd({ c: 'fight' }); A.live = true; A.won = false; A.engaged = false; A.start = performance.now(); S.strokes.length = 0; resetEnv(); battle.paused = false; ui.sync(); },
     undo, sound: () => audio.toggle(), quality(i) { i < 0 ? (auto = true) : applyQuality(i, true); ui.sync(); },
     scenario(s, snap) { battle.cmd({ c: 'clear' }); S.strokes.length = 0; resetEnv(); for (const [type, team, x, d, r, gap] of s.army) { S.stroke++; battle.cmd({ c: 'paint', type, team, x, z: world.riverZ(x) + d, r, gap, stroke: S.stroke, first: true }); } battle.cmd({ c: 'fight' }); A.live = true; A.won = false; A.engaged = false; A.start = performance.now(); battle.paused = false; if (sky.name !== s.time) sky.set(s.time, snap); const c = { ...s.cam, z: s.cam.z + world.riverZ(s.cam.x) }; rig.soft = 2.4; setTimeout(() => { rig.soft = 9; }, 2600); if (innerWidth < innerHeight) c.dist *= 1.32; rig.set(c, snap); ui.sync(); },
-    newWorld() { const sd = (Math.random() * 1e6) | 0; battle.cmd({ c: 'clear' }); S.strokes.length = 0; resetEnv(); world.generate(sd); battle.cmd({ c: 'world', seed: sd }); battle.cmd({ c: 'fight' }); A.live = true; A.won = false; A.engaged = false; A.start = performance.now(); battle.paused = false; terrain.rebuild(); props.burn.clear(); props.buildBridge(); props.buildLandmarks?.(); props.dirty = true; ui.hint('New valley, seed ' + sd + '. Click or hold to drop opposing armies!', 4); ui.sync(); },
+    newWorld() { const sd = (Math.random() * 1e6) | 0; battle.cmd({ c: 'clear' }); S.strokes.length = 0; resetEnv(); world.generate(sd); battle.cmd({ c: 'world', seed: sd }); battle.cmd({ c: 'fight' }); A.live = true; A.won = false; A.engaged = false; A.start = performance.now(); battle.paused = false; terrain.rebuild(); terrain.roadsChanged?.(); props.burn.clear(); props.buildBridge(); props.buildLandmarks?.(); props.restoreLandmarks?.(); props.dirty = true; overlays?.rebuildMap?.(); ui.hint('New valley, seed ' + sd + '. Click or hold to drop opposing armies!', 4); ui.sync(); },
+    listSaves: () => listSaves(),
+    saveBattle() {
+      const snap = snapshotBattle();
+      const c = battle.stats.count || [0, 0, 0, 0], total = c[0] + c[1] + c[2] + c[3];
+      const active = TEAMS.filter((_, i) => c[i] > 0).map((tm) => tm.name);
+      const label = active.length >= 2
+        ? `${active.slice(0, 2).join(' vs ')}${active.length > 2 ? ` +${active.length - 2}` : ''} (${total.toLocaleString()})`
+        : total > 0 ? `${active[0] || 'Battle'} (${total.toLocaleString()})` : `Valley seed ${world.seed}`;
+      saveBattle(label, snap);
+      ui.renderSaves?.();
+      ui.hint('Battle saved.', 3);
+    },
+    loadSaved(id) {
+      const rec = loadSave(id);
+      if (!rec || !loadBattleRecord(rec, false)) { ui.hint('Saved battle could not be loaded.', 3); return; }
+      ui.hint(`Loaded "${rec.name || rec.label || 'saved battle'}" — battle is live!`, 3.5);
+    },
+    deleteSaved(id) {
+      deleteSave(id);
+      ui.renderSaves?.();
+      ui.hint('Saved battle deleted.', 2.5);
+    },
+    shareBattle() {
+      const rawHash = encodeBattleHash(snapshotBattle());
+      if (!rawHash) { ui.hint('Could not encode battle link.', 3); return; }
+      const hash = rawHash.startsWith('#') ? rawHash : '#battle=' + rawHash;
+      try { window.history.replaceState(null, '', hash); } catch { location.hash = hash; }
+      navigator.clipboard?.writeText?.(location.href).catch(() => {});
+      ui.hint('Share link copied to URL.', 3.5);
+    },
     stats: () => ({ backend, level: q.name, auto, level_i: level }),
   };
   const ui = buildUI({ S, A, battle, portraits, SCENARIOS, QUALITY });
+  const uiEl = $('#ui');
+  overlays = createOverlays({ uiRoot: uiEl, world, camera, rig, battle, onFocus: (x, z) => rig.focus(x, z) });
+  overlays?.resize?.();
   battle.onEvent = (t, E, o) => {
     audio.event(t, E, o);
     const dx = E[o + 1] - camera.position.x, dy = E[o + 2] - camera.position.y, dz = E[o + 3] - camera.position.z;
     const d = Math.hypot(dx, dy * 0.5, dz);
     if (t === EV.BLAST) {
       terrain.addShockwave?.(E[o + 1], E[o + 3], E[o + 4], E[o + 5] === 3 ? 2.2 : 1.0);
+      if (E[o + 5] === 3) mapDirty = true;
       if (E[o + 5] !== 4) {
         const kindMul = E[o + 5] === 3 ? 1.6 : E[o + 5] === 0 ? 1.1 : 0.85;
         rig.shake = Math.min(1.35, rig.shake + E[o + 4] * 0.55 * kindMul / (10 + d));
@@ -241,16 +363,32 @@ async function boot() {
       rig.shake = Math.min(1.0, rig.shake + (E[o + 4] === T.GIANT ? 1.4 : 0.9) / (12 + d));
     } else if (t === EV.DEATH && (E[o + 4] === T.GIANT || E[o + 4] === T.ELEPHANT || E[o + 4] === T.DRAGON)) {
       rig.shake = Math.min(1.2, rig.shake + 2.2 / (12 + d));
+    } else if (t === EV.LANDMARK) {
+      if (E[o + 5] <= 0) {
+        rig.shake = Math.min(1.1, rig.shake + 1.6 / (14 + d));
+        terrain.addShockwave?.(E[o + 1], E[o + 3], 7.5, 1.3);
+        overlays?.rebuildMap?.();
+      }
     }
   };
 
   addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return; const k = e.key.toLowerCase(); if (e.ctrlKey || e.metaKey) { if (k === 'z') { e.preventDefault(); undo(); } return; }
     if (e.repeat) { if (k === '[' || k === ']') ui.brush(k === '[' ? -1 : 1); return; }
-    if (k === ' ') { e.preventDefault(); if (document.activeElement?.tagName === 'BUTTON') document.activeElement.blur(); A.pause(); } else if (k === '[' || k === ']') ui.brush(k === '[' ? -1 : 1); else if (k >= '1' && k <= '4') { S.team = +k - 1; ui.sync(); } else if (k === 'l') ui.pick('line'); else if (k === 'r') ui.pick('rally'); else if (k === 'x') ui.pick('erase'); else if (k === 'u') $('#ui').classList.toggle('off'); else if (k === 'escape') { ui.closeMenus(); $('#ui').classList.remove('off'); } else if (k === 'backspace') A.reset(); else if (k === ',' || k === '.') { const L = [0.1, 0.4, 1, 2, 4], i = clamp(L.indexOf(S.speed) + (k === '.' ? 1 : -1), 0, 4); A.speed(L[i]); }
+    if (k === ' ') { e.preventDefault(); if (document.activeElement?.tagName === 'BUTTON') document.activeElement.blur(); A.pause(); } else if (k === '[' || k === ']') ui.brush(k === '[' ? -1 : 1); else if (k >= '1' && k <= '4') { S.team = +k - 1; ui.sync(); } else if (k === 'l') ui.pick('line'); else if (k === 'r') ui.pick('rally'); else if (k === 'x') ui.pick('erase'); else if (k === 'u') uiEl.classList.toggle('off'); else if (k === 'escape') { ui.closeMenus(); uiEl.classList.remove('off'); } else if (k === 'backspace') A.reset(); else if (k === ',' || k === '.') { const L = [0.1, 0.4, 1, 2, 4], i = clamp(L.indexOf(S.speed) + (k === '.' ? 1 : -1), 0, 4); A.speed(L[i]); }
   });
 
-  A.scenario(SCENARIOS[+(params.get('s') || 0)] || SCENARIOS[0], true);
+  let loadedFromHash = false;
+  if (location.hash.startsWith('#battle=')) {
+    try {
+      const shared = decodeBattleHash(location.hash);
+      if (shared && Array.isArray(shared.units)) {
+        loadedFromHash = loadBattleRecord(shared, true);
+        if (loadedFromHash) ui.hint('Loaded shared battle — battle is live!', 4.5);
+      }
+    } catch (e) { console.warn('decodeBattleHash', e); }
+  }
+  if (!loadedFromHash) A.scenario(SCENARIOS[+(params.get('s') || 0)] || SCENARIOS[0], true);
   if (params.has('time')) sky.set(params.get('time'), true);
   if (params.has('cam')) { const [x, z, yaw, pitch, dist] = params.get('cam').split(',').map(Number); rig.set({ x, z, yaw, pitch, dist }, true); }
 
@@ -284,7 +422,7 @@ async function boot() {
     terrain.update(t, camera, rig.target, q, dt); props.update(camera, dt, q); battle.draw(camera, dt); fx.ambient(dt, camera, sky, fx.fireHeat || 0);
     animateRallyFlags(rallyFlags, world, t);
     heatT += dt; if (heatT > 0.16) { heatT = 0; terrain.updateHeat?.(battle.heat); }
-    maskT += dt; if (maskT > 0.18) { maskT = 0; if (fx.maskDirty) { fx.maskDirty = false; terrain.maskChanged(); } if (battle.bloodDirty) { battle.bloodDirty = false; terrain.bloodChanged?.(); } }
+    maskT += dt; if (maskT > 0.18) { maskT = 0; if (fx.maskDirty) { fx.maskDirty = false; terrain.maskChanged(); } if (battle.bloodDirty) { battle.bloodDirty = false; terrain.bloodChanged?.(); } if (mapDirty) { mapDirty = false; overlays?.rebuildMap?.(); } }
     let hv = hover; if (hover && hover.sx !== undefined) hv = ground(hover.sx, hover.sy);
     const show = hv && (!down || down.m === 'tool') && !(S.tool === 'line' && lineGroup.visible);
     const unitMarkerR = hold && hold.t >= HOLD_DELAY
@@ -294,11 +432,21 @@ async function boot() {
     terrain.brush.value.set(hv?.x || 0, hv?.z || 0, ringR, show ? 1 : 0);
     const nearRally = S.tool === 'rally' && hv && rallyFlags[S.team].pos && Math.hypot(hv.x - rallyFlags[S.team].pos.x, hv.z - rallyFlags[S.team].pos.z) < 5;
     terrain.brushCol.value.set(nearRally ? '#fff3d6' : S.tool === 'unit' || S.tool === 'line' || S.tool === 'rally' ? TEAMS[S.team].color : S.tool === 'erase' ? '#ff5a48' : '#fff3d6');
+    overlays?.tick?.(hv, uiEl.classList.contains('off'));
+    if (A.live && !battle.paused && A.engaged && !A.won) {
+      histT += dt;
+      if (histT >= 0.8) {
+        histT = 0;
+        const c = battle.stats.count;
+        history.push({ t: battle.time, c: [c[0], c[1], c[2], c[3]] });
+        if (history.length > 120) history = history.filter((_, i) => i % 2 === 0);
+      }
+    }
     uiT += dt; if (uiT > 0.12) {
       uiT = 0; ui.tick();
       const c = battle.stats.count, liv = [0, 1, 2, 3].filter((i) => c[i] > 0);
       if (liv.length >= 2) {
-        if (!A.engaged) { A.engaged = true; A.start = performance.now(); }
+        if (!A.engaged) { A.engaged = true; A.start = performance.now(); history = [{ t: battle.time, c: [c[0], c[1], c[2], c[3]] }]; histT = 0; }
         if (A.won) { A.won = false; ui.banner(''); }
         armT = 0;
       } else if (A.live && battle.fighting && A.engaged && !A.won && liv.length <= 1) {
@@ -306,11 +454,12 @@ async function boot() {
         if (armT > 1.1) {
           A.won = true; armT = 0; const w = liv[0];
           const secs = Math.max(1, Math.round((performance.now() - A.start) / 1000));
+          history.push({ t: battle.time, c: [c[0], c[1], c[2], c[3]] });
           audio.victory?.();
           ui.banner(
             w === undefined ? 'Nobody is left' : (battle.stats.undead[w] > c[w] * 0.5 ? 'The undead inherit the valley' : TEAMS[w].name + ' holds the field'),
             w === undefined ? `Mutual annihilation after ${formatDuration(secs)}` : `${c[w].toLocaleString()} still standing after ${formatDuration(secs)}`,
-            buildSummaryHtml(battle.stats, ui.seen, w, secs)
+            buildSummaryHtml(battle.stats, ui.seen, w, secs, history)
           );
           if (S.speed < 1) A.speed(1);
         }
@@ -321,7 +470,7 @@ async function boot() {
     let heat = 0; for (let i = 0; i < 1024; i += 1) heat += battle.heat[i]; audio.update(camera, rig, heat, battle.paused || !battle.fighting, fx.fireHeat || 0);
     cpu += (performance.now() - now - cpu) * 0.05; pipe.render();
   };
-  window.BM = { S, A, battle, rig, sky, world, crowd, renderer, ui, terrain, props, fx, get cpu() { return cpu; }, get ema() { return ema; }, backend, get level() { return level; }, frame, frames: () => frames, ground };
+  window.BM = { S, A, battle, rig, sky, world, crowd, renderer, ui, overlays, terrain, props, fx, get cpu() { return cpu; }, get ema() { return ema; }, backend, get level() { return level; }, frame, frames: () => frames, ground };
   await say('Lighting the sky'); renderer.setAnimationLoop(frame); const wait = () => (frames > 4 && battle.cur ? ($('#boot').classList.add('gone'), setTimeout(() => $('#boot')?.remove(), 1300), ui.hint('Click to drop 1 unit, hold to stream troops, L for battle line, R for rally banner.', 5), window.READY = true) : setTimeout(wait, 50)); wait();
 }
 
@@ -329,7 +478,7 @@ function formatDuration(secs) {
   return secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`;
 }
 
-function buildSummaryHtml(st, seen, winner, secs) {
+function buildSummaryHtml(st, seen, winner, secs, history) {
   const c = st.count || [0, 0, 0, 0], kills = st.kills || [0, 0, 0, 0], kbt = st.killsByType;
   const sum = (v) => (typeof v === 'number' ? v : v ? [...v].reduce((a, b) => a + b, 0) : 0);
   let mvpIdx = -1, mvpTeam = -1, mvpKills = 0;
@@ -347,6 +496,7 @@ function buildSummaryHtml(st, seen, winner, secs) {
   const survivors = winner !== undefined ? c[winner].toLocaleString() : '0';
   const facs = [0, 1, 2, 3].filter((i) => kills[i] > 0 || c[i] > 0 || seen?.[i]);
   const facHtml = facs.map((i) => `<span class="sum-fac" style="--c:${TEAMS[i].color}"><i></i>${TEAMS[i].name}: <b>${(kills[i] || 0).toLocaleString()}</b></span>`).join('');
+  const sparkHtml = typeof renderSparklineSvg === 'function' ? renderSparklineSvg(history || []) : '';
   const fireKills = sum(st.fireKills).toLocaleString(), blastKills = sum(st.blastKills).toLocaleString();
   return `<div class="sum-grid">
     <div class="sum-stat"><label>Duration</label><strong>${formatDuration(secs)}</strong></div>
@@ -354,6 +504,7 @@ function buildSummaryHtml(st, seen, winner, secs) {
     <div class="sum-stat" style="grid-column:1/-1"><label>MVP Unit</label><strong>${mvpLabel}</strong></div>
   </div>
   ${facHtml ? `<div class="sum-kills">${facHtml}</div>` : ''}
+  ${sparkHtml}
   <div class="sum-meta"><span>Fire casualties: <b>${fireKills}</b></span><span>Blast casualties: <b>${blastKills}</b></span></div>`;
 }
 
@@ -483,37 +634,6 @@ function animateRallyFlags(flags, world, t) {
     pos.needsUpdate = true;
     f.cloth.geometry.computeVertexNormals();
   }
-}
-
-async function makePortraits(renderer, crowd, scene) {
-  const N = 256, rt = new THREE.RenderTarget(N, N, { samples: 4, type: THREE.UnsignedByteType, colorSpace: THREE.NoColorSpace }), s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(24, 1, 0.1, 100), out = []; s.environment = scene.environment; s.environmentIntensity = 0.9; s.add(new THREE.HemisphereLight('#dfeaff', '#8d7f66', 1.5)); const L = new THREE.DirectionalLight('#fff1dc', 3.0); L.position.set(3, 5, 5); s.add(L); const L2 = new THREE.DirectionalLight('#bcd4ff', 1.65); L2.position.set(-4, 3, -4); s.add(L2); s.add(crowd.group);
-  const bias = crowd.lodBias, tm = renderer.toneMapping, ca = new THREE.Color(); renderer.toneMapping = THREE.NoToneMapping; renderer.getClearColor(ca); const al = renderer.getClearAlpha(); renderer.setClearColor('#000', 0);
-  const fovScale = Math.tan(12 * Math.PI / 180) / Math.tan(0.4);
-  const view = {
-    0: [0, 0.95, 2.25, 0.5], 1: [4, 0.95, 2.3, 0.9], 2: [0, 1.35, 3.9, 1.0], 3: [0, 2.5, 7.6, 0.8],
-    4: [1, 0.22, 1.15, 0.9], 5: [0, 0.5, 2.9, 0.55], 6: [0, 0.62, 1.9, 1.0], 7: [0, 0.88, 2.5, 0.7],
-    8: [0, 4.7, 11, 0.5], 9: [1, 0.95, 2.3, 0.75], 10: [10, 3.0, 17, 0.62], 11: [0, 1.05, 2.7, 0.5],
-    12: [0, 1.35, 5.4, 0.72], 13: [0, 1.0, 4.1, 0.72], 14: [0, 1.4, 3.6, 0.52],
-  };
-  for (let t = 0; t < UNITS.length; t++) {
-    const [clip, h, size, yaw] = view[t] || [0, 1.2, 3.0, 0.6], d = size / 2 / Math.tan(12 * Math.PI / 180);
-    const u = UNITS[t], span = Math.max(u.h, u.r * 1.6), camDist = Math.hypot(h + d * 0.14, d);
-    // Render portraits cleanly at LOD 1 (fast boot without triggering 15 lazy LOD 0 builds)
-    crowd.lodBias = ((18 + span * 11) * 1.5) / Math.max(0.01, camDist * fovScale);
-    cam.position.set(0, h + d * 0.14, d); cam.lookAt(0, h, 0); cam.updateMatrixWorld();
-    crowd.begin(cam); crowd.add(t, 0, 0, 0, yaw, rowOf(t, clip) + (t === 1 ? 11 : t === 10 ? 3.6 : 3), 0, 1, 1, 0, 0, 0, 0.6, 0, 0, 0, 0); crowd.end();
-    renderer.setRenderTarget(rt); renderer.render(s, cam);
-    const px = await renderer.readRenderTargetPixelsAsync(rt, 0, 0, N, N);
-    const c = document.createElement('canvas'); c.width = c.height = N;
-    const g = c.getContext('2d'), im = g.createImageData(N, N), flip = !renderer.backend.isWebGPUBackend;
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-      const a = ((flip ? N - 1 - y : y) * N + x) * 4, b = (y * N + x) * 4, al2 = px[a + 3] / 255;
-      for (let k = 0; k < 3; k++) im.data[b + k] = 255 * Math.pow(al2 ? Math.min(1, px[a + k] / 255 / al2) : 0, 1 / 2.2);
-      im.data[b + 3] = px[a + 3];
-    }
-    g.putImageData(im, 0, 0); out.push(c);
-  }
-  renderer.setRenderTarget(null); renderer.setClearColor(ca, al); renderer.toneMapping = tm; crowd.lodBias = bias; scene.add(crowd.group); rt.dispose(); return out;
 }
 
 boot().catch((e) => { console.error(e); $('#bootmsg').textContent = 'This browser could not start WebGPU or WebGL 2. ' + (e.message || e); });

@@ -245,7 +245,7 @@ export class Crowd {
     const ember = vec3(1.8, 0.34, 0.04).mul(smoothstep(0.56, 0.92, charAmt)).mul(smoothstep(0.32, 0.72, gFine)).mul(0.5);
     const isBuff = step(float(1.75), S.z);
     const hitFlash = max(S.z.sub(isBuff.mul(2.0)), float(0));
-    const rallyRim = vec3(1.15, 0.85, 0.25).mul(fres.mul(0.42).add(0.05)).mul(isBuff);
+    const rallyRim = vec3(0.95, 0.7, 0.18).mul(fres.mul(0.22).add(0.014)).mul(isBuff);
     mat.emissiveNode = base.mul(fres).mul(this.rim).mul(finalAO)
       .add(sss)
       .add(vc.rgb.mul(surf.z))

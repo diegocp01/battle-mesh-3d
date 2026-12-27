@@ -25,6 +25,7 @@ It uses WebGPU where the browser has it and falls back to WebGL 2. Add `?webgl` 
 | Hold click | Stream troops continuously from that spot |
 | `L` (Line) + Drag | Deploy a battle rank across the terrain (Spread sets row depth) |
 | `R` (Rally) + Click | Plant or remove a faction rally banner |
+| Minimap | Click or drag to focus the battlefield view |
 | Drag (Erase / Land) | Erase units or shape the land |
 | Wheel / Pinch | Zoom in and out |
 | Space | Pause or resume |
@@ -45,7 +46,8 @@ It uses WebGPU where the browser has it and falls back to WebGL 2. Add `?webgl` 
 - `src/sim/` runs in a Web Worker at 30 Hz: flat typed arrays, three uniform grids for neighbour queries, one flow field per faction (steered by optional rally banners), and a separate brain for each of the fifteen unit types.
 - `src/battle.js` interpolates the snapshots, tracks per-unit-type/fire/blast stats, and hands frames to the renderer.
 - `src/render/crowd.js` draws every unit with instancing. Skeletal poses are baked once into a texture and blended in the vertex shader, with three levels of detail per creature.
-- `src/render/` also holds the terrain, shockwaves, heat distortion, arterial blood stains, GPU grass, sky, destructible trees, Roman valley landmarks and volumetric particles, all written in TSL so one source compiles for both WebGPU and WebGL.
+- `src/render/` also holds the terrain (with drifting cloud shadows and packed-earth Roman crossroads), shockwaves, heat distortion, arterial blood stains, GPU grass, sky, destructible trees, destructible Roman valley landmarks, single-pass batched unit portraits, and volumetric particles, all written in TSL so one source compiles for both WebGPU and WebGL.
+- `src/ui/` and `src/storage.js` provide the tactical minimap, hover unit inspector, floating Titan/Siege HP bars, post-battle force-strength sparkline summary, and local Save/Load plus `#battle=` URL sharing for custom battles.
 - `src/shared/` is the world and unit data that the worker and the page both use. Terrain edits are deterministic, so only the edit is sent.
 
 Sizes are roughly true to life, with one cheat: ants are 40 cm long, because real ones would be invisible. The simulation holds up to 14,000 units.

@@ -237,6 +237,32 @@ export class Audio {
         this.burst(P, { f: 1800, f2: 340, q: 0.7, t: 0.48, v: 0.48, delay: 0.5 });
         this.burst(P, { f: 2600, f2: 700, q: 1.0, t: 0.36, v: 0.32, delay: 0.54, buf: this.crackle });
       }
+    } else if (t === EV.LANDMARK) {
+      const hpFrac = E[o + 5];
+      if (hpFrac > 0) {
+        // Sharp masonry stone-crack impact
+        if (this.gate('lmHit', 140)) {
+          const P = this.at(x, y, z, 44);
+          this.burst(P, { f: 2600 + r * 900, f2: 720, q: 1.4, t: 0.16, v: 0.64, buf: this.crackle });
+          this.burst(P, { f: 1650 + r * 450, f2: 340, q: 2.0, t: 0.11, v: 0.52 });
+          this.tone(P, { f: 125 + r * 30, f2: 44, t: 0.2, v: 0.58, type: 'sine', cut: 360, atk: 0.004 });
+          this.burst(P, { f: 420 + r * 140, f2: 95, q: 0.9, t: 0.22, v: 0.48, type: 'lowpass' });
+        }
+      } else if (this.gate('lmBreak', 250)) {
+        // Epic rumbling stone-structure collapse: sub-bass rumble (85 -> 24 Hz) + cascading stony debris bursts over 0.8 s
+        const P = this.at(x, y, z, 82);
+        this.burst(P, { f: 2400 + r * 700, f2: 480, q: 1.2, t: 0.22, v: 0.82, buf: this.crackle });
+        this.burst(P, { f: 1500, f2: 240, q: 1.6, t: 0.28, v: 0.72 });
+        this.tone(P, { f: 85, f2: 24, t: 1.15, v: 0.96, type: 'sine', cut: 240, atk: 0.008 });
+        this.burst(P, { f: 520, f2: 46, q: 0.45, t: 1.25, v: 0.94, type: 'lowpass', delay: 0.03 });
+        for (let i = 0; i < 5; i++) {
+          const del = 0.08 + i * 0.16 + Math.random() * 0.04;
+          const decay = 1 - i * 0.12;
+          this.burst(P, { f: 2100 - i * 160 + Math.random() * 500, f2: 420, q: 1.1, t: 0.28, v: 0.58 * decay, delay: del, buf: this.crackle });
+          this.burst(P, { f: 980 - i * 90, f2: 180, q: 1.4, t: 0.24, v: 0.44 * decay, delay: del + 0.02 });
+          if (i < 3) this.tone(P, { f: 96 - i * 14, f2: 32, t: 0.26, v: 0.46 * decay, type: 'triangle', cut: 280, atk: 0.005, delay: del + 0.03 });
+        }
+      }
     }
   }
 

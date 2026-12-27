@@ -10,6 +10,7 @@ export class Terrain {
     this.hd = new Uint16Array(N * N); this.htex = new THREE.DataTexture(this.hd, N, N, THREE.RedFormat, THREE.HalfFloatType); this.htex.minFilter = this.htex.magFilter = THREE.LinearFilter;
     this.mtex = new THREE.DataTexture(new Uint8Array(world.mask), MASK, MASK, THREE.RGBAFormat); this.mtex.minFilter = this.mtex.magFilter = THREE.LinearFilter;
     this.btex = new THREE.DataTexture(new Uint8Array(world.blood), MASK, MASK, THREE.RedFormat); this.btex.minFilter = this.btex.magFilter = THREE.LinearFilter;
+    this.rtex = new THREE.DataTexture(new Uint8Array(world.roads), MASK, MASK, THREE.RedFormat); this.rtex.minFilter = this.rtex.magFilter = THREE.LinearFilter;
     this.heatData = new Uint8Array(32 * 32 * 4);
     this.heatTex = new THREE.DataTexture(this.heatData, 32, 32, THREE.RGBAFormat); this.heatTex.minFilter = this.heatTex.magFilter = THREE.LinearFilter;
     this.blasts = Array.from({ length: 8 }, () => uniform(new THREE.Vector4(0, 0, 1, 0)));
@@ -19,6 +20,15 @@ export class Terrain {
     const U = sky.u;
     this.huv = (p) => p.add(HALF).div(STEP).add(0.5).div(N); this.muv = (p) => p.add(HALF).div(SIZE);
     const nz = (p, s) => texture(noise, p.mul(s));
+
+    // Slow-drifting 2-octave volumetric cloud shadows shared by terrain ground and meadow grass
+    this.cloudShadow = (p) => {
+      const c1 = texture(noise, p.mul(0.0022).add(vec2(this.time.mul(0.0038), this.time.mul(0.0018)))).r;
+      const c2 = texture(noise, p.mul(0.0058).sub(vec2(this.time.mul(0.0014), this.time.mul(-0.0026)))).r;
+      const cNoise = c1.mul(0.68).add(c2.mul(0.32));
+      const cloudCov = smoothstep(0.44, 0.72, cNoise).mul(U.night.oneMinus());
+      return mix(vec3(1), vec3(0.72, 0.78, 0.86), cloudCov.mul(0.75));
+    };
 
     // Rich photorealistic sunlit meadow ecology shared seamlessly by ground and blades
     this.grassColor = Fn(([p]) => {
@@ -63,6 +73,17 @@ export class Terrain {
     col = mix(col, vec3(0.038, 0.102, 0.028), smoothstep(190, 400, max(xz.x.abs(), xz.y.abs())).mul(0.7).mul(smoothstep(0.36, 0.56, n1.r)));
     // Subtle organic meadow soil peeking through turf in worn patches
     col = mix(col, dirt, smoothstep(0.72, 0.9, n2.r.mul(0.6).add(n3.r.mul(0.4))).mul(0.22));
+    // Weathered sun-baked Roman packed-earth crossroads, feathered dirt shoulders & twin wagon ruts
+    const roadRaw = texture(this.rtex, this.muv(xz)).r.mul(inside);
+    const roadEdge = n1.r.sub(0.5).mul(0.24).add(n2.r.sub(0.5).mul(0.32)).add(n3.r.sub(0.5).mul(0.18));
+    const roadField = roadRaw.add(roadEdge.mul(smoothstep(0.02, 0.36, roadRaw)));
+    const roadShoulder = smoothstep(0.08, 0.34, roadField).mul(smoothstep(0.72, 0.36, roadField));
+    const roadMask = smoothstep(0.2, 0.72, roadField);
+    const roadBase = mix(vec3(0.145, 0.096, 0.048), vec3(0.26, 0.19, 0.102), n2.r.mul(0.58).add(pebble.mul(0.42))).mul(n3.r.mul(0.32).add(0.82));
+    const rutBand = smoothstep(0.44, 0.64, roadRaw).mul(smoothstep(0.9, 0.72, roadRaw)).mul(n2.r.mul(0.35).add(0.65));
+    const roadCol = mix(roadBase, roadBase.mul(0.7), rutBand.mul(0.76));
+    col = mix(col, dirt, roadShoulder.mul(0.52));
+    col = mix(col, roadCol, roadMask);
     col = mix(col, dirt, trample.mul(0.9));
     // Damp puddle darkening in trampled churned mud hollows
     const puddle = trample.mul(smoothstep(0.62, 0.84, n2.r.mul(0.65).add(n1.r.mul(0.35)))).mul(smoothstep(0.88, 0.96, up));
@@ -95,17 +116,18 @@ export class Terrain {
     const heatUV = xz.add(200).div(400);
     const inHeat = smoothstep(200, 186, max(xz.x.abs(), xz.y.abs()));
     const smokeShadow = texture(this.heatTex, heatUV.saturate()).r.mul(inHeat).mul(0.18);
-    col = col.mul(smokeShadow.oneMinus());
+    col = col.mul(smokeShadow.oneMinus()).mul(this.cloudShadow(xz));
 
     // Brush indicator ring
     const bd = xz.distance(this.brush.xy), br = this.brush.z, ringW = max(br.mul(0.02), 0.09), ring = smoothstep(ringW, 0, bd.sub(br).abs()).add(smoothstep(br, 0, bd).mul(0.1).mul(smoothstep(br.add(0.01), br, bd))).mul(this.brush.w);
     mat.colorNode = mix(col, this.brushCol, ring.saturate().mul(0.6));
     mat.emissiveNode = mix(vec3(1.2, 0.1, 0.0), vec3(4.2, 1.2, 0.08), seam).mul(glow).mul(lm).add(vec3(1.9, 0.36, 0.04).mul(embers)).add(this.brushCol.mul(ring).mul(0.35));
 
-    // Photorealistic biome roughness: matte grass, glossy wet mud puddles & blood, gleaming shingle shore, mineral granite, sparkling snow
+    // Photorealistic biome roughness: matte grass, packed gravel road, glossy wet mud puddles & blood, gleaming shingle shore, mineral granite, sparkling snow
     const rockGlint = rockSlope.mul(smoothstep(0.42, 0.82, rockN)).mul(0.28);
     const snowSparkle = snowCov.mul(smoothstep(0.72, 0.92, n4.g)).mul(0.48);
     let tRough = float(0.94).sub(rockGlint);
+    tRough = mix(tRough, float(0.86).sub(pebble.mul(0.06)), roadMask.mul(rockSlope.oneMinus()));
     tRough = mix(tRough, float(0.14), puddle);
     tRough = mix(tRough, float(0.18), wet);
     tRough = mix(tRough, float(0.72).sub(snowSparkle), snowCov);
@@ -120,7 +142,7 @@ export class Terrain {
     const bump = n2.ba.sub(0.5).mul(0.95)
       .add(n3.ba.sub(0.5).mul(0.8))
       .add(n4.ba.sub(0.5).mul(0.72).mul(microFade))
-      .mul(mix(float(0.68), 1.85, max(rockSlope, max(shore.mul(0.85), trample.mul(0.6).add(lm.mul(0.9))))))
+      .mul(mix(float(0.68), 1.85, max(rockSlope, max(shore.mul(0.85), max(roadMask.mul(0.55), trample.mul(0.6).add(lm.mul(0.9)))))))
       .mul(max(puddle.mul(0.85), blood.mul(0.42)).oneMinus())
       .mul(detailFade);
     mat.normalNode = transformNormalToView(normalize(vec3(normalGeometry.x.sub(bump.x), normalGeometry.y, normalGeometry.z.sub(bump.y))));
@@ -208,12 +230,13 @@ export class Terrain {
     const mat = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide }); mat.name = 'grass';
     const gi = attribute('gi', 'vec4'), t = attribute('tip', 'float'), aN = attribute('aNorm', 'vec3');
     const base = gi.xy.add(floor(this.center.sub(gi.xy).div(L).add(0.5)).mul(L)), y = texture(this.htex, this.huv(base)).level(0).r, mk = texture(this.mtex, this.muv(base)).level(0);
+    const roadG = texture(this.rtex, this.muv(base)).level(0).r;
     const heatUV = base.add(200).div(400), inHeat = smoothstep(200, 186, max(base.x.abs(), base.y.abs()));
     const heat = texture(this.heatTex, heatUV.saturate()).level(0).mul(inHeat);
     const tramp = saturate(mk.g.mul(1.15).add(heat.g.mul(0.9)));
     const e = 1.6, sl = vec2(texture(this.htex, this.huv(base.add(vec2(e, 0)))).level(0).r.sub(y), texture(this.htex, this.huv(base.add(vec2(0, e)))).level(0).r.sub(y)).length();
     const patch = texture(noise, base.mul(0.021)).level(0).r, d = base.distance(this.center);
-    const keep = smoothstep(L * 0.5, L * (far ? 0.3 : 0.38), d).mul(far ? smoothstep(9, 15, d).mul(this.lawnOn).add(this.lawnOn.oneMinus()) : this.lawnOn).mul(smoothstep(0.75, 1.5, y)).mul(smoothstep(1.05, 0.7, sl)).mul(mk.r.mul(3).saturate().oneMinus()).mul(mk.b.mul(4).saturate().oneMinus()).mul(mk.g.mul(1.25).saturate().mul(0.82).oneMinus()).mul(smoothstep(0.9, 0.3, mk.a)).mul(this.grassFade);
+    const keep = smoothstep(L * 0.5, L * (far ? 0.3 : 0.38), d).mul(far ? smoothstep(9, 15, d).mul(this.lawnOn).add(this.lawnOn.oneMinus()) : this.lawnOn).mul(smoothstep(0.75, 1.5, y)).mul(smoothstep(1.05, 0.7, sl)).mul(smoothstep(0.58, 0.18, roadG)).mul(mk.r.mul(3).saturate().oneMinus()).mul(mk.b.mul(4).saturate().oneMinus()).mul(mk.g.mul(1.25).saturate().mul(0.82).oneMinus()).mul(smoothstep(0.9, 0.3, mk.a)).mul(this.grassFade);
     const ht = keep.mul(gi.z.mul(0.8).add(0.52)).mul(smoothstep(0.22, 0.72, patch).mul(0.9).add(0.55));
     const gust = texture(noise, base.mul(0.012).sub(this.wind.mul(this.time.mul(0.045)))).level(0).r.sub(0.35).mul(1.3), ang = gi.w.mul(6.28), ca = cos(ang), sa = sin(ang), q = positionGeometry;
     const t2 = t.mul(t);
@@ -252,19 +275,20 @@ export class Terrain {
     const fl = varying(gi.w), fz = varying(gi.z), bv = varying(base), tv = varying(t), sn = varying(mk.a);
     const flower = smoothstep(0.975, 0.977, fl).mul(smoothstep(0.7, 0.85, tv));
     const fc = mix(vec3(0.76, 0.6, 0.14), mix(vec3(0.58, 0.14, 0.1), vec3(0.76, 0.74, 0.78), smoothstep(0.5, 0.52, fz)), smoothstep(0.986, 0.988, fl));
-    // Root AO darkness at bottom of blades, warm golden dry stalks & sunlit emerald tips
+    // Root AO darkness at bottom of blades, warm golden dry stalks & sunlit emerald tips + drifting cloud shadows
     const dryStalk = smoothstep(0.8, 0.95, fz).mul(0.34);
+    const cloudTint = this.cloudShadow(bv);
     const bladeCol = mix(this.grassColor(bv), vec3(0.25, 0.26, 0.065), dryStalk)
       .mul(far ? tv.mul(1.2).add(0.5) : tv.mul(1.42).add(0.28))
       .mul(mix(vec3(0.82, 1.05, 0.78), vec3(1.14, 1.06, 0.86), fl));
-    mat.colorNode = mix(mix(bladeCol, vec3(0.64, 0.7, 0.78), sn.mul(tv)), fc, flower);
+    mat.colorNode = mix(mix(bladeCol, vec3(0.64, 0.7, 0.78), sn.mul(tv)), fc, flower).mul(cloudTint);
     mat.roughnessNode = mix(float(0.88), float(0.62), tv);
     const view = normalize(positionWorld.sub(cameraPosition));
-    mat.emissiveNode = bladeCol.mul(sky.u.sun).mul(pow(saturate(dot(view, sky.u.dir)), 3).mul(tv).mul(1.25));
+    mat.emissiveNode = bladeCol.mul(cloudTint).mul(sky.u.sun).mul(pow(saturate(dot(view, sky.u.dir)), 3).mul(tv).mul(1.25));
     const mesh = new THREE.Mesh(g, mat); mesh.frustumCulled = false; mesh.receiveShadow = true; this.scene.add(mesh); return mesh;
   }
 
-  rebuild() { this.refresh(0, 0, N - 1, N - 1); this.maskChanged(); this.bloodChanged(); this.buildSkirt(); }
+  rebuild() { this.refresh(0, 0, N - 1, N - 1); this.maskChanged(); this.bloodChanged(); this.roadsChanged(); this.buildSkirt(); }
   refreshAt(x, z, r) { const f = (v) => Math.round((v + HALF) / STEP); this.refresh(Math.max(0, f(x - r) - 2), Math.max(0, f(z - r) - 2), Math.min(N - 1, f(x + r) + 2), Math.min(N - 1, f(z + r) + 2)); }
   refresh(i0, j0, i1, j1) {
     const H = this.w.height, P = this.pos, Q = this.nor;
@@ -276,6 +300,7 @@ export class Terrain {
   }
   maskChanged() { this.mtex.image.data.set(this.w.mask); this.mtex.needsUpdate = true; }
   bloodChanged() { this.btex.image.data.set(this.w.blood); this.btex.needsUpdate = true; }
+  roadsChanged() { this.rtex.image.data.set(this.w.roads); this.rtex.needsUpdate = true; }
   addShockwave(x, z, radius, strength = 1) {
     const rad = Math.max(0.5, Number(radius) || 2), str = Math.max(0, Number(strength) || 1);
     const slot = this.blastCursor; this.blastCursor = (this.blastCursor + 1) & 7;

@@ -20,6 +20,13 @@ export class Rig {
       this.now.y = this.w.ground(this.now.x, this.now.z) + 1;
     }
   }
+  // Smoothly focus the angled 3D top-view onto a world coordinate (e.g. from the tactical minimap)
+  focus(x, z, dist) {
+    this.goal.x = clamp(x, -175, 175);
+    this.goal.z = clamp(z, -175, 175);
+    if (dist !== undefined) this.goal.dist = clamp(dist, 18, 250);
+    else if (this.goal.dist > 95) this.goal.dist = 82;
+  }
   // Zoom in toward the hovered point, and smoothly re-center toward home as you zoom back out
   zoom(f, at) {
     const g = this.goal, prev = g.dist, d = clamp(prev * f, 18, 250);

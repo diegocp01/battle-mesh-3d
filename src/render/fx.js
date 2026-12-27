@@ -238,7 +238,7 @@ export class Fx {
     // 6-light dynamic fire & spell lighting pool
     this.lights = [];
     for (let i = 0; i < LIGHT_COUNT; i++) {
-      const l = new THREE.PointLight('#ff9040', 0, 48, 1.6);
+      const l = new THREE.PointLight('#ff6d1f', 0, 44, 1.9);
       scene.add(l);
       this.lights.push({ light: l, intensity: 0, base: 0, decayRate: 8, phase: i * 1.13, warm: true });
     }
@@ -451,11 +451,13 @@ export class Fx {
         this.spawnDebris(x + Math.cos(a) * r * 0.3, gy + 0.4, z + Math.sin(a) * r * 0.3, Math.cos(a) * v, 6.5 + R() * 7.5, Math.sin(a) * v, 2, 0);
       }
     }
-    this.light(x, y + r * 0.65, z, kind === 1 ? '#8fb4ff' : '#ff8630', r * 220 * big, kind === 3 ? 3.2 : 6.5);
+    const maxInt = kind === 3 ? 340 : 260;
+    this.light(x, y + r * 0.65, z, kind === 1 ? '#8cb8ff' : '#ff6d1f', Math.min(maxInt, r * 36 * big), kind === 3 ? 3.2 : 6.5);
   }
 
   light(x, y, z, col, intensity, decayRate = 8) {
     if (!(intensity > 0)) return;
+    const capped = Math.min(340, intensity);
     const tc = this._col.set(col);
     const warm = tc.r > tc.b + 0.15;
     // Reuse/boost an active nearby light of similar hue to prevent flicker-popping on continuous flames
@@ -467,14 +469,14 @@ export class Fx {
       if (dx * dx + dy * dy + dz * dz < 49) {
         const lc = s.light.color;
         if (Math.abs(lc.r - tc.r) + Math.abs(lc.g - tc.g) + Math.abs(lc.b - tc.b) < 0.7) {
-          const w = Math.min(0.6, intensity / (s.intensity + intensity + 1));
+          const w = Math.min(0.6, capped / (s.intensity + capped + 1));
           lp.set(lp.x + (x - lp.x) * w, lp.y + (y - lp.y) * w, lp.z + (z - lp.z) * w);
           lc.lerp(tc, 0.35);
-          s.intensity = Math.max(s.intensity, intensity);
-          s.base = Math.max(s.base, intensity);
+          s.intensity = Math.min(340, Math.max(s.intensity, capped * 0.92));
+          s.base = Math.min(340, Math.max(s.base, s.intensity));
           s.decayRate = Math.min(s.decayRate, decayRate);
           s.warm = warm;
-          s.light.distance = 28 + Math.sqrt(s.intensity);
+          s.light.distance = 20 + Math.sqrt(s.intensity) * 1.4;
           return;
         }
       }
@@ -482,18 +484,18 @@ export class Fx {
     // Allocate the dimmest / inactive slot in the 6-light pool
     let best = this.lights[0];
     for (let i = 1; i < LIGHT_COUNT; i++) if (this.lights[i].intensity < best.intensity) best = this.lights[i];
-    if (best.intensity > intensity) return;
+    if (best.intensity > capped) return;
     best.light.position.set(x, y, z);
     best.light.color.copy(tc);
-    best.intensity = intensity;
-    best.base = intensity;
+    best.intensity = capped;
+    best.base = capped;
     best.decayRate = decayRate;
     best.warm = warm;
-    best.light.intensity = intensity;
-    best.light.distance = 28 + Math.sqrt(intensity);
+    best.light.intensity = capped;
+    best.light.distance = 20 + Math.sqrt(capped) * 1.4;
   }
 
-  spawnDebris(x, y, z, vx, vy, vz, kind = 0, team = 0) {
+  spawnDebris(x, y, z, vx, vy, vz, kind = 0, team = 0, scale = 1) {
     const isShield = kind === 0;
     const pool = isShield ? this._debShieldPool : this._debWoodPool;
     const i = pool.head;
@@ -504,19 +506,19 @@ export class Fx {
     pool.rx[i] = R() * TAU; pool.ry[i] = R() * TAU; pool.rz[i] = R() * TAU;
     pool.wx[i] = (R() - 0.5) * 14; pool.wy[i] = (R() - 0.5) * 12; pool.wz[i] = (R() - 0.5) * 14;
     if (isShield) {
-      const sc = 0.88 + R() * 0.26;
+      const sc = (0.88 + R() * 0.26) * scale;
       pool.sx[i] = sc; pool.sy[i] = sc; pool.sz[i] = sc;
       const tc = this.teamC[(team | 0) & 3] || this.teamC[0];
       const v = 0.84 + R() * 0.22;
       this._col.setRGB(tc.r * v, tc.g * v, tc.b * v);
     } else if (kind === 2) {
-      // Rugged stone chip
-      pool.sx[i] = 0.36 + R() * 0.36; pool.sy[i] = 0.95 + R() * 0.75; pool.sz[i] = 0.75 + R() * 0.65;
-      const g = 0.36 + R() * 0.18;
-      this._col.setRGB(g * 1.03, g, g * 0.94);
+      // Rugged weathered stone chip / masonry rubble block
+      pool.sx[i] = (0.36 + R() * 0.36) * scale; pool.sy[i] = (0.95 + R() * 0.75) * scale; pool.sz[i] = (0.75 + R() * 0.65) * scale;
+      const g = 0.42 + R() * 0.18;
+      this._col.setRGB(g * 1.05, g, g * 0.91);
     } else {
       // Jagged wood/bark splinter or broken timber plank
-      pool.sx[i] = 0.75 + R() * 0.85; pool.sy[i] = 0.72 + R() * 0.58; pool.sz[i] = 0.65 + R() * 0.62;
+      pool.sx[i] = (0.75 + R() * 0.85) * scale; pool.sy[i] = (0.72 + R() * 0.58) * scale; pool.sz[i] = (0.65 + R() * 0.62) * scale;
       const g = 0.82 + R() * 0.36;
       this._col.setRGB(0.38 * g, 0.25 * g, 0.13 * g);
     }
@@ -674,7 +676,7 @@ export class Fx {
       const gl = d === 1;
       this.bolt(x, y, z, a, b, c, gl ? 0.78 : 0.14, gl ? [5, 6.2, 11.5] : [2.4, 3.8, 8.5], gl ? 0.38 : 0.24);
       if (gl) this.bolt(x, y, z, a, b, c, 0.42, [6.5, 7.5, 12.5], 0.22);
-      this.light(a, b + 1, c, '#a8c4ff', gl ? 5000 : 420, gl ? 7 : 12);
+      this.light(a, b + 1, c, '#8cb8ff', gl ? 320 : 120, gl ? 7 : 12);
     } else if (t === EV.FIRE) {
       this.fireHeat = Math.min(25, this.fireHeat + 1.4);
       // Multi-layered roaring dragon breath inferno: white-gold jet core + billowing flame tongues + curling dark smoke + embers + ground fire
@@ -707,7 +709,7 @@ export class Fx {
         const f = 0.55 + R() * 0.5, sh = 0.065 + R() * 0.035;
         this.emit(x + a * f, y + b * f + 0.9, z + c * f, (R() - 0.5) * 3.4, 2.6 + R() * 2.4, (R() - 0.5) * 3.4, 2.3 + R() * 1.3, sh, sh * 0.93, sh * 0.88, 0, 1.4, 5.2, 0.7);
       }
-      this.light(x + a * 0.65, y + b * 0.65 + 1.8, z + c * 0.65, '#ff7824', 950, 7.5);
+      this.light(x + a * 0.65, y + b * 0.65 + 1.8, z + c * 0.65, '#ff6a1c', 190, 7.5);
       this.w.stampMask(x + a, z + c, 4.0, 0, 28); this.maskDirty = true;
       this.flame(x + a, y + b, z + c, 2.6, 5, 1.35);
     } else if (t === EV.DUST) {
@@ -759,6 +761,66 @@ export class Fx {
       }
     } else if (t === EV.DEBRIS) {
       this.spawnDebris(x, y, z, a, b, c, d | 0, e[o + 8] | 0);
+    } else if (t === EV.LANDMARK) {
+      // Destructible Roman landmark structural damage & total masonry collapse
+      const hpFrac = b, kindCode = e[o + 8] | 0, isPalisade = kindCode === 4;
+      const groundY = this.w.ground(x, z), baseY = Math.max(y, groundY);
+      const dl = Math.hypot(c, d);
+      const fx = dl > 1e-4 ? c / dl : 0, fz = dl > 1e-4 ? d / dl : 0;
+      if (hpFrac > 0) {
+        // Structural hit: 4-6 flying weathered stone chips / splinters + crisp masonry dust puff
+        const chips = 4 + Math.floor(R() * 3);
+        for (let q = chips; q > 0; q--) {
+          const k = R() * TAU, sp = 2.0 + R() * 4.2;
+          const debKind = isPalisade && (q & 1) ? 1 : 2;
+          this.spawnDebris(
+            x + (R() - 0.5) * 1.6, baseY + 1.0 + R() * 2.2, z + (R() - 0.5) * 1.6,
+            Math.cos(k) * sp + fx * (1.5 + R() * 2.4), 3.2 + R() * 4.6, Math.sin(k) * sp + fz * (1.5 + R() * 2.4),
+            debKind, 0, 1.0,
+          );
+        }
+        this.dust(x, baseY + 1.5, z, 2.2, 8, 1.3);
+        for (let q = this.n(x, baseY + 1.5, z, 8); q > 0; q--) {
+          const k = R() * TAU, sp = 2.2 + R() * 4.4;
+          this.emit(
+            x + (R() - 0.5) * 1.2, baseY + 1.2 + R() * 1.6, z + (R() - 0.5) * 1.2,
+            Math.cos(k) * sp + fx * 1.8, 2.2 + R() * 4.2, Math.sin(k) * sp + fz * 1.8,
+            0.55 + R() * 0.45, 0.54, 0.49, 0.41, 0, 0.08 + R() * 0.07, 0.03, -14, 1,
+          );
+        }
+      } else {
+        // Total collapse: ground shockwave dust ring + massive billowing grey-tan dust cloud + 22 tumbling rubble blocks
+        this.emit(x, groundY + 0.18, z, 0, 0.04, 0, 1.15, 0.55, 0.5, 0.42, 0, 2.5, 16, 0, 3);
+        for (let q = 0; q < 28; q++) {
+          const k = (q / 28) * TAU + (R() - 0.5) * 0.35;
+          const rad = 0.6 + R() * 3.4, sp = 2.0 + R() * 4.8;
+          const sh = 0.44 + R() * 0.16;
+          this.emit(
+            x + Math.cos(k) * rad, baseY + 1.0 + R() * 3.0, z + Math.sin(k) * rad,
+            Math.cos(k) * sp + fx * 1.4, 1.4 + R() * 3.6, Math.sin(k) * sp + fz * 1.4,
+            2.2 + R() * 2.0, sh * 1.06, sh * 0.98, sh * 0.85, 0,
+            1.4 + R() * 1.3, 4.4 + R() * 2.6, -0.25, 0, R() * 0.24,
+          );
+        }
+        for (let q = 0; q < 22; q++) {
+          const k = (q / 22) * TAU + (R() - 0.5) * 0.4;
+          const rad = 0.4 + R() * 2.8, sp = 2.6 + R() * 6.4;
+          const debKind = isPalisade && (q % 3 !== 0) ? 1 : 2;
+          this.spawnDebris(
+            x + Math.cos(k) * rad, baseY + 1.2 + R() * 3.6, z + Math.sin(k) * rad,
+            Math.cos(k) * sp + fx * (1.2 + R() * 2.8), 4.2 + R() * 7.2, Math.sin(k) * sp + fz * (1.2 + R() * 2.8),
+            debKind, 0, 1.25 + R() * 0.55,
+          );
+        }
+        for (let q = this.n(x, baseY + 2.0, z, 24); q > 0; q--) {
+          const k = R() * TAU, sp = 3.0 + R() * 7.2;
+          this.emit(
+            x + (R() - 0.5) * 3.2, baseY + 1.0 + R() * 3.2, z + (R() - 0.5) * 3.2,
+            Math.cos(k) * sp + fx * 2.0, 3.2 + R() * 6.8, Math.sin(k) * sp + fz * 2.0,
+            0.85 + R() * 0.8, 0.5, 0.45, 0.37, 0, 0.1 + R() * 0.12, 0.04, -14.5, 1,
+          );
+        }
+      }
     } else if (t === EV.BLINK) {
       for (let q = 0; q < 34; q++) { const k = R() * TAU, h = R() * 2; this.emit(x + Math.cos(k) * 0.6, y - 1 + h, z + Math.sin(k) * 0.6, Math.cos(k + 1.5) * 2, 1 + R() * 2, Math.sin(k + 1.5) * 2, 0.5 + R() * 0.5, 1.6, 0.9, 3.6, 1, 0.16, 0.03, 0); }
     } else if (t === EV.CAST) {
@@ -824,7 +886,7 @@ export class Fx {
               0.55 + R() * 0.55, 6.0, 2.35, 0.42, 1, 0.075, 0.018, -11.5, 1,
             );
           }
-          this.light(x, y, z, '#ff741e', 260, 10);
+          this.light(x, y, z, '#ff7020', 95, 10);
         }
       } else if (k === PK.FIREBALL || k === PK.METEOR) {
         const met = k === PK.METEOR, q = met ? 3.2 : 0.35;
@@ -835,12 +897,12 @@ export class Fx {
           if (met) {
             for (let m = 0; m < 2; m++) this.emit(x + (R() - 0.5) * 2.5, y + (R() - 0.5) * 2.5, z + (R() - 0.5) * 2.5, -vx * 0.08 + (R() - 0.5) * 3.5, 1.4 + R() * 1.5, -vz * 0.08 + (R() - 0.5) * 3.5, 3.2 + R() * 1.4, 0.075, 0.068, 0.065, 0, 3.2, 10.5, 0.5);
             for (let m = this.n(x, y, z, 6); m > 0; m--) this.emit(x + (R() - 0.5) * 3, y + (R() - 0.5) * 3, z + (R() - 0.5) * 3, -vx * 0.25 + (R() - 0.5) * 9, -vy * 0.25 + (R() - 0.5) * 9, -vz * 0.25 + (R() - 0.5) * 9, 0.6 + R() * 0.6, 6.2, 2.8, 0.6, 1, 0.16, 0.03, -6, 1);
-            this.light(x, y, z, '#ff8030', 5500, 9);
+            this.light(x, y, z, '#ff7020', 280, 9);
           } else {
             // Billowing dark smoke trail & streaming embers behind fireballs
             if (this.n(x, y, z, 2) > 0) this.emit(x, y, z, -vx * 0.12 + (R() - 0.5) * 1.4, 0.8 + R() * 1.0, -vz * 0.12 + (R() - 0.5) * 1.4, 1.1 + R() * 0.7, 0.085, 0.078, 0.074, 0, 0.34, 1.4, 0.6);
             for (let m = this.n(x, y, z, 2.5); m > 0; m--) this.emit(x, y, z, -vx * 0.22 + (R() - 0.5) * 3.2, -vy * 0.22 + (R() - 0.5) * 3.2, -vz * 0.22 + (R() - 0.5) * 3.2, 0.35 + R() * 0.35, 5.8, 2.6, 0.55, 1, 0.055, 0.012, -5, 1);
-            this.light(x, y, z, '#ff8028', 110, 11);
+            this.light(x, y, z, '#ff7020', 75, 11);
           }
         }
       } else if (k === PK.WEB) {
@@ -921,7 +983,7 @@ export class Fx {
         } else {
           const flick = s.warm ? (0.88 + 0.12 * Math.sin(this.now * 28 + s.phase)) : 1;
           s.light.intensity = s.intensity * flick;
-          s.light.distance = 28 + Math.sqrt(s.intensity);
+          s.light.distance = 20 + Math.sqrt(s.intensity) * 1.4;
         }
       }
     }

@@ -17,8 +17,8 @@ export function buildUI({ S, A, battle, portraits, SCENARIOS, QUALITY }) {
   $$('#units .card').forEach((b, i) => portraits[i] && b.prepend(portraits[i]));
   $('#transport').innerHTML = `<button id="pause">Pause</button><div class="speeds">${SPEEDS.map(([v, l, n]) => `<button data-speed="${v}" aria-label="${n}" title="${n}">${l}</button>`).join('')}</div><div class="mini"><button id="reset" title="Put every army back where you placed it (Backspace)">Reset</button><button id="clear" title="Remove all units">Clear</button></div>`;
   $('#tools').innerHTML = `<button id="snd" title="Sound">Sound</button><button id="helpBtn" title="Controls" aria-expanded="false">Help</button>`;
-  $('#menu').innerHTML = SCENARIOS.map((s, i) => `<button data-sc="${i}"><strong>${s.name}</strong><small>${s.text}</small></button>`).join('') + `<hr><button id="newWorld"><strong>New valley</strong><small>Generate fresh terrain and start from an empty field.</small></button>`;
-  $('#help').innerHTML = `<dl><dt>Click</dt><dd>Drop 1 troop at the pointer</dd><dt>Hold click</dt><dd>Stream troops continuously from that spot</dd><dt>L (Line)</dt><dd>Drag to deploy a battle rank (Spread sets depth)</dd><dt>R (Rally)</dt><dd>Plant or remove a faction rally banner</dd><dt>Wheel / Pinch</dt><dd>Zoom in and out</dd><dt>Space</dt><dd>Pause or resume</dd><dt>, and .</dt><dd>Slower, faster</dd><dt>1 to 4</dt><dd>Switch faction</dd><dt>[ and ]</dt><dd>Spread / brush size</dd><dt>X</dt><dd>Erase units</dd><dt>Ctrl+Z</dt><dd>Undo last drop</dd><dt>Backspace</dt><dd>Reset armies</dd><dt>U</dt><dd>Hide interface</dd></dl><p id="qual"></p>`;
+  $('#menu').innerHTML = SCENARIOS.map((s, i) => `<button data-sc="${i}"><strong>${s.name}</strong><small>${s.text}</small></button>`).join('') + `<hr><button id="newWorld"><strong>New valley</strong><small>Generate fresh terrain and start from an empty field.</small></button><hr><div id="savedBox"><div class="saved-head"><strong>Saved battles</strong><div class="saved-acts"><button id="saveBattle" type="button" title="Save current battlefield to this browser">Save current</button><button id="shareBattle" type="button" title="Copy a shareable URL for this battlefield">Copy link</button></div></div><div id="savedList"></div></div>`;
+  $('#help').innerHTML = `<dl><dt>Click</dt><dd>Drop 1 troop at the pointer</dd><dt>Hold click</dt><dd>Stream troops continuously from that spot</dd><dt>L (Line)</dt><dd>Drag to deploy a battle rank (Spread sets depth)</dd><dt>R (Rally)</dt><dd>Plant or remove a faction rally banner</dd><dt>Minimap</dt><dd>Click or drag to focus the battlefield view</dd><dt>Wheel / Pinch</dt><dd>Zoom in and out</dd><dt>Space</dt><dd>Pause or resume</dd><dt>, and .</dt><dd>Slower, faster</dd><dt>1 to 4</dt><dd>Switch faction</dd><dt>[ and ]</dt><dd>Spread / brush size</dd><dt>X</dt><dd>Erase units</dd><dt>Ctrl+Z</dt><dd>Undo last drop</dd><dt>Backspace</dt><dd>Reset armies</dd><dt>U</dt><dd>Hide interface</dd></dl><p id="qual"></p>`;
   const API = {
     hint(t, secs = 3) { if (!t) { hintEl.classList.add('quiet'); hintUntil = 0; return; } hintEl.textContent = t; hintEl.classList.remove('quiet'); hintUntil = performance.now() + secs * 1000; },
     banner(t, sub = '', summaryHtml = '') {
@@ -58,6 +58,27 @@ export function buildUI({ S, A, battle, portraits, SCENARIOS, QUALITY }) {
       const st = A.stats?.();
       if (st) $('#qual').innerHTML = `Renderer: ${st.backend}. Detail: ${['Auto', ...QUALITY.map((x) => x.name)].map((n, i) => `<button data-q="${i - 1}" aria-pressed="${st.auto ? i === 0 : i - 1 === st.level_i}">${n}</button>`).join('')}`;
     },
+    renderSaves() {
+      const list = $('#savedList');
+      if (!list) return;
+      const items = A.listSaves?.() || [];
+      if (!items.length) {
+        list.innerHTML = '<p class="saved-empty">No saved battles yet.</p>';
+        return;
+      }
+      const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      list.innerHTML = items.map((s) => {
+        const id = esc(s.id);
+        const label = esc(s.name || s.label || 'Saved battle');
+        const n = s.count ?? s.unitCount ?? s.units?.length;
+        const ts = s.at ?? s.savedAt ?? s.ts ?? s.date;
+        const meta = [
+          n !== undefined ? `${Number(n).toLocaleString()} units` : '',
+          ts ? new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '',
+        ].filter(Boolean).join(' · ');
+        return `<div class="saved-row"><button class="saved-load" type="button" data-load-save="${id}"><b>${label}</b>${meta ? `<small>${esc(meta)}</small>` : ''}</button><button class="saved-del" type="button" data-del-save="${id}" aria-label="Delete ${label}" title="Delete save">×</button></div>`;
+      }).join('');
+    },
     tick() {
       const st = battle.stats, c = st.count, tot = Math.max(1, c[0] + c[1] + c[2] + c[3]);
       $$('.fac').forEach((f, i) => { const key = c[i] + '|' + st.undead[i] + '|' + (st.kills?.[i] || 0); if (f.dataset.k === key) return; f.dataset.k = key; API.seen ||= []; if (c[i]) API.seen[i] = true; f.hidden = !c[i] && !(A.live && API.seen[i]); f.classList.toggle('dead', !c[i]); $('b', f).textContent = c[i].toLocaleString(); $('span', f).textContent = TEAMS[i].name + (st.undead[i] && st.undead[i] > (st.byType[i * UNIT_COUNT + T.ZOMBIE] || 0) ? `, ${st.undead[i].toLocaleString()} undead` : ''); $('ul', f).innerHTML = UNITS.map((u, t) => [u, st.byType[i * UNIT_COUNT + t] || 0]).filter((q) => q[1]).map(([u, n]) => `<li>${u.plural}<span style="color:inherit">${n.toLocaleString()}</span></li>`).join('') + (st.kills[i] ? `<li>Kills<span style="color:inherit">${st.kills[i].toLocaleString()}</span></li>` : ''); });
@@ -69,11 +90,15 @@ export function buildUI({ S, A, battle, portraits, SCENARIOS, QUALITY }) {
     const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
     if (d.tab) S.tool = d.tab; else if (d.team) { S.team = +d.team; if (S.tool !== 'unit' && S.tool !== 'line' && S.tool !== 'rally') S.tool = 'unit'; } else if (d.unit) { if (S.tool !== 'line') S.tool = 'unit'; S.type = +d.unit; const u = UNITS[S.type]; if (S.r < u.r * 1.2) S.r = Math.ceil(u.r * 1.5); } else if (d.land) { S.tool = 'land'; S.edit = d.land; } else if (d.tool) { return API.pick(d.tool); } else if (d.speed) return A.speed(+d.speed); else if (d.sc) { API.closeMenus(); return A.scenario(SCENARIOS[+d.sc]); } else if (d.q !== undefined) return A.quality(+d.q);
     else if (b.id === 'pause') return A.pause(); else if (b.id === 'reset' || b.id === 'rematch') return A.reset(); else if (b.id === 'dismissBanner') return API.banner(''); else if (b.id === 'clear') { A.clear(); API.hint('Empty field. Click or hold to drop opposing armies — they fight immediately!', 5); return; } else if (b.id === 'undo') return A.undo(); else if (b.id === 'newWorld') { API.closeMenus(); return A.newWorld(); }
-    else if (b.id === 'snd') return press(b, A.sound()); else if (b.id === 'menuBtn' || b.id === 'helpBtn') { const m = $(b.id === 'menuBtn' ? '#menu' : '#help'), h = m.hidden; API.closeMenus(); m.hidden = !h; b.setAttribute('aria-expanded', h); return; }
+    else if (b.id === 'saveBattle') { A.saveBattle?.(); return; }
+    else if (b.id === 'shareBattle') { A.shareBattle?.(); return; }
+    else if (d.loadSave !== undefined) { API.closeMenus(); A.loadSaved?.(d.loadSave); return; }
+    else if (d.delSave !== undefined) { A.deleteSaved?.(d.delSave); return; }
+    else if (b.id === 'snd') return press(b, A.sound()); else if (b.id === 'menuBtn' || b.id === 'helpBtn') { const m = $(b.id === 'menuBtn' ? '#menu' : '#help'), h = m.hidden; API.closeMenus(); m.hidden = !h; b.setAttribute('aria-expanded', h); if (b.id === 'menuBtn' && h) API.renderSaves(); return; }
     API.sync(); API.hint(API.describe(), 6);
   });
   $('#size').addEventListener('input', (e) => { S.r = +e.target.value; }); $('#dens').addEventListener('input', (e) => { S.density = +e.target.value; }); $$('input[type=range]').forEach((i) => i.addEventListener('change', () => i.blur()));
   press($('#snd'), true);
   $$('[data-unit]').forEach((b) => { b.addEventListener('pointerenter', () => { const u = UNITS[+b.dataset.unit]; API.hint(`${u.plural}, ${u.size}. ${u.tip}`, 1e6); }); b.addEventListener('pointerleave', () => { hintUntil = 1; }); });
-  API.sync(); return API;
+  API.sync(); API.renderSaves(); return API;
 }

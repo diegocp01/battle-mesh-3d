@@ -32,7 +32,8 @@ export const TEAMS = [
 export const CLIP = { IDLE: 0, WALK: 1, RUN: 2, ATTACK: 3, SPECIAL: 4, GUARD: 5, ROOF: 6, DIE: 7, AIR: 8, RISE: 9, FLY: 10, TAUNT: 11 };
 export const CLIP_COUNT = 12;
 export const FLAG = { UNDEAD: 1, BURN: 2, HIT: 4, WEB: 8, VENOM: 16, FLEE: 32, DEAD: 64, AIR: 128, FROZEN: 256, BUFF: 1024 };
-export const EV = { HIT: 1, DEATH: 2, BLAST: 3, BOLT: 4, FIRE: 5, DUST: 6, SHOOT: 7, STICK: 8, CORPSE: 9, BLINK: 10, RISE: 11, ROAR: 12, TREE: 13, SPLASH: 14, SWING: 15, CAST: 16, TREE_FALL: 17, DEBRIS: 18, STEP: 19 };
+export const hpPctOf = (flags) => ((flags | 0) >> 12) & 127;
+export const EV = { HIT: 1, DEATH: 2, BLAST: 3, BOLT: 4, FIRE: 5, DUST: 6, SHOOT: 7, STICK: 8, CORPSE: 9, BLINK: 10, RISE: 11, ROAR: 12, TREE: 13, SPLASH: 14, SWING: 15, CAST: 16, TREE_FALL: 17, DEBRIS: 18, STEP: 19, LANDMARK: 20 };
 export const PK = { ARROW: 0, PILUM: 1, ROCK: 2, BOULDER: 3, FIREBALL: 4, WEB: 5, METEOR: 6, PITCH: 7, BOLT_HV: 8 };
 export const ESTRIDE = 11;  // floats per event
 export const USTRIDE = 12;  // floats per unit in a snapshot: x y z yaw | pitch roll type team | flags clip time uid

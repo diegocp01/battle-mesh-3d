@@ -129,6 +129,101 @@ function rockGeo(seed, detail) {
   g.setAttribute('aCol', new THREE.BufferAttribute(c, 4)); g.deleteAttribute('uv'); return g;
 }
 
+// Jagged splintered tree stump: flared buttress bark roots + broken raw heartwood cap (#b89464)
+function stumpGeo() {
+  const g = new Geo(), seg = 12;
+  const norm = (x, y, z) => { const l = Math.hypot(x, y, z) || 1; return [x / l, y / l, z / l]; };
+  const bark = rgb('#4b3321');
+  const heart = rgb('#b89464');
+  const sap = rgb('#cba675');
+  const breakH = [];
+  const topR = [];
+  for (let k = 0; k < seg; k++) {
+    const spike = k % 4 === 0 ? 0.34 : k % 3 === 1 ? 0.16 : k % 2 === 0 ? 0.05 : -0.05;
+    breakH.push(0.74 + spike + 0.09 * Math.sin(k * 2.4 + 0.7));
+    topR.push(0.285 * (0.93 + 0.11 * Math.cos(k * 3.1 + 0.4)));
+  }
+
+  // 4-ring flared bark trunk embedded cleanly into sloped terrain (y = -0.45 .. jagged breakH)
+  const rings = [
+    { y: -0.45, r: 0.56, flareA: 0.32, flareB: 0.14 },
+    { y: 0.08, r: 0.40, flareA: 0.20, flareB: 0.08 },
+    { y: 0.46, r: 0.31, flareA: 0.08, flareB: 0.04 },
+    { y: null, r: 0.285, flareA: 0.03, flareB: 0.02 },
+  ];
+  const baseIdx = g.p.length / 3;
+  for (let j = 0; j < rings.length; j++) {
+    const R = rings[j];
+    for (let k = 0; k < seg; k++) {
+      const a = k / seg * 6.2832;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const flare = 1 + R.flareA * Math.sin(a * 4 + 0.35) + R.flareB * Math.cos(a * 7 - 0.5);
+      const rad = (R.y === null ? topR[k] : R.r) * flare;
+      const y = R.y === null ? breakH[k] : R.y;
+      const shade = 0.72 + 0.28 * Math.sin(k * 5 + y * 3.8);
+      g.v([ca * rad, y, sa * rad], norm(ca, j === 0 ? 0.18 : 0.05, sa), bark.map((v) => v * shade), 0);
+    }
+  }
+  for (let j = 0; j < rings.length - 1; j++) {
+    for (let k = 0; k < seg; k++) {
+      const a = baseIdx + j * seg + k;
+      const d = baseIdx + j * seg + (k + 1) % seg;
+      g.i.push(a, a + seg, d, d, a + seg, d + seg);
+    }
+  }
+
+  // Jagged raw heartwood cap (aCol.w = 1 flags fresh fractured wood for clean pale shading)
+  const capOuter = g.p.length / 3;
+  for (let k = 0; k < seg; k++) {
+    const a = k / seg * 6.2832;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const flare = 1 + 0.03 * Math.sin(a * 4 + 0.35) + 0.02 * Math.cos(a * 7 - 0.5);
+    const rad = topR[k] * flare * 0.985;
+    const sh = 0.92 + 0.12 * Math.sin(k * 2.1);
+    g.v([ca * rad, breakH[k], sa * rad], norm(ca * 0.15, 0.98, sa * 0.15), sap.map((v) => v * sh), 1);
+  }
+  const capInner = g.p.length / 3;
+  for (let k = 0; k < seg; k++) {
+    const a = k / seg * 6.2832;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const rad = topR[k] * 0.48;
+    const y = breakH[k] * 0.62 + 0.30;
+    const sh = 0.86 + 0.14 * Math.cos(k * 1.9);
+    g.v([ca * rad, y, sa * rad], norm(ca * 0.08, 0.99, sa * 0.08), heart.map((v) => v * sh), 1);
+  }
+  const capCenter = g.v([0.02, 0.88, -0.01], [0, 1, 0], heart.map((v) => v * 0.82), 1);
+  for (let k = 0; k < seg; k++) {
+    const kn = (k + 1) % seg;
+    // Outward-upward (+Y) winding for cap ring & center fan
+    g.i.push(capOuter + k, capInner + k, capOuter + kn);
+    g.i.push(capInner + k, capInner + kn, capOuter + kn);
+    g.i.push(capCenter, capInner + kn, capInner + k);
+  }
+
+  // Sharp protruding jagged wood splinters along the snapped break teeth
+  for (let s = 0; s < 4; s++) {
+    const k = s * 3;
+    const a = k / seg * 6.2832;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const tx = -sa, tz = ca;
+    const r0 = topR[k] * 0.84;
+    const y0 = breakH[k] - 0.08;
+    const hSp = 0.28 + (s % 2) * 0.14;
+    const wSp = 0.065;
+    const pL = [ca * r0 - tx * wSp, y0, sa * r0 - tz * wSp];
+    const pR = [ca * r0 + tx * wSp, y0, sa * r0 + tz * wSp];
+    const pI = [ca * (r0 * 0.68), y0 + 0.03, sa * (r0 * 0.68)];
+    const pT = [ca * (r0 * 0.88) + tx * (s % 2 ? 0.03 : -0.03), y0 + hSp, sa * (r0 * 0.88) + tz * (s % 2 ? 0.03 : -0.03)];
+    const o = g.v(pL, norm(ca, 0.35, sa), sap, 1);
+    g.v(pR, norm(ca, 0.35, sa), sap, 1);
+    g.v(pI, norm(-ca, 0.45, -sa), heart.map((v) => v * 0.92), 1);
+    g.v(pT, norm(ca * 0.4, 0.9, sa * 0.4), sap.map((v) => v * 1.08), 1);
+    g.i.push(o, o + 3, o + 1, o + 1, o + 3, o + 2, o + 2, o + 3, o);
+  }
+
+  return g.done();
+}
+
 function screenBump(hField, amp, fade) {
   const dPx = dFdx(positionView), dPy = dFdy(positionView);
   const r1 = cross(dPy, normalView), r2 = cross(normalView, dPx);
@@ -141,7 +236,8 @@ function screenBump(hField, amp, fade) {
 
 export class Props {
   constructor(scene, world, noise, sky, time) {
-    this.w = world; this.scene = scene; this.burn = new Map(); this.fallen = new Map(); this.wind = uniform(1); this.landmarks = [];
+    this.w = world; this.scene = scene; this.burn = new Map(); this.fallen = new Map(); this.wind = uniform(1);
+    this.landmarkRoot = new THREE.Group(); this.scene.add(this.landmarkRoot); this.landmarks = [];
     const iA = attribute('iA', 'vec4'), iB = attribute('iB', 'vec4'), aCol = attribute('aCol', 'vec4');
     const make = (leafy) => {
       const m = new THREE.MeshStandardNodeMaterial({ side: leafy ? THREE.DoubleSide : THREE.FrontSide }); m.name = leafy ? 'tree' : 'rock';
@@ -160,7 +256,14 @@ export class Props {
           n.y.assign(ny); n.z.assign(nz);
         }
         const q = vec3(p.x.mul(c).add(p.z.mul(s)), p.y, p.z.mul(c).sub(p.x.mul(s))).mul(iA.w).toVar(); normalLocal.assign(vec3(n.x.mul(c).add(n.z.mul(s)), n.y, n.z.mul(c).sub(n.x.mul(s))).normalize());
-        if (leafy) { const h = q.y.mul(0.13), k = h.mul(h).mul(0.1).mul(upright), t = time.mul(1.25).add(iA.x.mul(0.11)).add(iA.z.mul(0.07)); q.x.addAssign(sin(t).mul(k).add(k.mul(0.7))); q.z.addAssign(cos(t.mul(0.8)).mul(k).mul(0.6)); q.y.addAssign(sin(time.mul(3.4).add(p.x.mul(5)).add(p.z.mul(4))).mul(0.018).mul(aCol.w).mul(upright)); }
+        if (leafy) {
+          const h = q.y.mul(0.13), k = h.mul(h).mul(0.1).mul(upright), t = time.mul(1.25).add(iA.x.mul(0.11)).add(iA.z.mul(0.07));
+          q.x.addAssign(sin(t).mul(k).add(k.mul(0.7)));
+          q.z.addAssign(cos(t.mul(0.8)).mul(k).mul(0.6));
+          q.y.addAssign(sin(time.mul(3.4).add(p.x.mul(5)).add(p.z.mul(4))).mul(0.018).mul(aCol.w).mul(upright));
+          // Lift fallen trunks/canopies slightly so boughs rest naturally above the meadow
+          q.y.addAssign(smoothstep(0.2, 1.4, iB.w).mul(0.58).mul(iA.w));
+        }
         return q.add(iA.xyz);
       })();
       const vc = varying(aCol), tint = varying(iB.y), burn = varying(iB.z), baseY = varying(iA.y), P = positionWorld;
@@ -169,14 +272,24 @@ export class Props {
         const autumn = smoothstep(0.87, 1, tint).mul(vc.a);
         let col = mix(vc.rgb.mul(tint.mul(0.46).add(0.74)), vec3(0.36, 0.15, 0.032).mul(vc.g.mul(5.2)), autumn.mul(0.85));
         // Subtle emerald moss creeping up lower bark trunks
+        const barkH = texture(noise, P.xz.mul(2.1).add(P.y.mul(0.5))).r;
         const barkMoss = vc.a.oneMinus().mul(smoothstep(2.4, 0.4, P.y.sub(baseY))).mul(smoothstep(0.44, 0.72, texture(noise, P.xz.mul(0.8).add(P.y.mul(0.5))).r));
         col = mix(col, vec3(0.075, 0.118, 0.032), barkMoss.mul(0.55));
-        col = mix(col, vec3(0.018, 0.014, 0.012), burn.mul(0.95));
+        // Textured charcoal bark & foliage instead of flat pitch-black silhouette
+        const charCol = mix(vec3(0.09, 0.074, 0.06), vec3(0.105, 0.088, 0.072), vc.a).mul(barkH.mul(0.48).add(0.72));
+        col = mix(col, charCol, burn.mul(0.9));
         m.colorNode = col; m.roughnessNode = mix(float(0.93), float(0.76), vc.a);
-        const barkH = texture(noise, P.xz.mul(2.1).add(P.y.mul(0.5))).r;
         m.normalNode = screenBump(barkH, float(0.022).mul(vc.a.oneMinus()), distFade);
         const v = P.sub(cameraPosition).normalize();
-        m.emissiveNode = col.mul(sky.u.sun).mul(vc.a).mul(pow(saturate(dot(v, sky.u.dir)), 4).mul(0.62).add(0.025));
+        const sss = col.mul(sky.u.sun).mul(vc.a).mul(pow(saturate(dot(v, sky.u.dir)), 4).mul(0.62).add(0.025));
+        // Warm smoldering orange-red ember cracks along burning/charred logs
+        const emberPulse = sin(time.mul(3.1).add(P.x.mul(1.7)).add(P.z.mul(1.3))).mul(0.22).add(0.92);
+        const embers = vec3(2.4, 0.52, 0.06)
+          .mul(smoothstep(0.42, 0.72, barkH))
+          .mul(burn)
+          .mul(smoothstep(1.0, 0.15, burn).add(0.32))
+          .mul(emberPulse);
+        m.emissiveNode = sss.add(embers);
       } else {
         const nn = texture(noise, P.xz.mul(0.34).add(P.y.mul(0.28))).r;
         const micro = texture(noise, P.xz.mul(2.2).sub(P.y.mul(1.7))).g;
@@ -192,9 +305,34 @@ export class Props {
       }
       return m;
     };
+    // Crisp bark & fresh snapped heartwood instanced material for toppled tree stumps
+    const stumpMat = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide }); stumpMat.name = 'stump';
+    stumpMat.positionNode = Fn(() => {
+      const p = positionLocal, n = normalLocal.toVar(), c = cos(iB.x), s = sin(iB.x);
+      const q = vec3(p.x.mul(c).add(p.z.mul(s)), p.y, p.z.mul(c).sub(p.x.mul(s))).mul(iA.w);
+      normalLocal.assign(vec3(n.x.mul(c).add(n.z.mul(s)), n.y, n.z.mul(c).sub(n.x.mul(s))).normalize());
+      return q.add(iA.xyz);
+    })();
+    const sVc = varying(aCol), sTint = varying(iB.y), sBurn = varying(iB.z), sBaseY = varying(iA.y), sP = positionWorld;
+    const sFade = smoothstep(85, 6, sP.distance(cameraPosition));
+    const sBarkH = texture(noise, sP.xz.mul(2.4).add(sP.y.mul(0.55))).r;
+    const sGrain = texture(noise, sP.xz.mul(5.8).sub(sP.y.mul(1.2))).g;
+    let sCol = sVc.rgb.mul(sTint.mul(0.26).add(0.86)).mul(mix(sBarkH.mul(0.38).add(0.76), sGrain.mul(0.2).add(0.9), sVc.a));
+    const sMoss = sVc.a.oneMinus().mul(smoothstep(0.52, 0.06, sP.y.sub(sBaseY))).mul(smoothstep(0.46, 0.74, sBarkH));
+    sCol = mix(sCol, vec3(0.075, 0.118, 0.032), sMoss.mul(0.55));
+    const sChar = vec3(0.09, 0.074, 0.06).mul(sBarkH.mul(0.48).add(0.72));
+    sCol = mix(sCol, sChar, sBurn.mul(0.9));
+    stumpMat.colorNode = sCol;
+    stumpMat.roughnessNode = mix(float(0.94), float(0.8), sVc.a);
+    stumpMat.metalnessNode = float(0);
+    stumpMat.normalNode = screenBump(sBarkH.mul(0.75).add(sGrain.mul(0.25)), mix(float(0.028), float(0.01), sVc.a), sFade);
+    const sPulse = sin(time.mul(3.1).add(sP.x.mul(1.7)).add(sP.z.mul(1.3))).mul(0.22).add(0.92);
+    stumpMat.emissiveNode = vec3(2.4, 0.52, 0.06).mul(smoothstep(0.42, 0.72, sBarkH)).mul(sBurn).mul(smoothstep(1.0, 0.15, sBurn).add(0.32)).mul(sPulse);
+
     const tm = make(true), rm = make(false), mesh = (g, m) => { const o = { base: g, cap: 0, n: 0, mesh: new THREE.Mesh(undefined, m) }; o.mesh.castShadow = o.mesh.receiveShadow = true; o.mesh.frustumCulled = false; this.grow(o, 256); scene.add(o.mesh); return o; };
     this.trees = [0, 1, 2, 3].map((k) => [mesh(treeGeo(k, 0), tm), mesh(treeGeo(k, 1), tm)]);
     this.rocks = [0, 1, 2].map((k) => mesh(rockGeo(k * 17 + 3, 3), rm));
+    this.stumps = mesh(stumpGeo(), stumpMat);
 
     // Photorealistic Weathered Ancient Stone Masonry PBR (bridge & Roman valley ruins)
     this.bridgeMat = new THREE.MeshStandardNodeMaterial(); this.bridgeMat.name = 'bridge';
@@ -255,6 +393,44 @@ export class Props {
   grow(o, need) { let cap = Math.max(256, o.cap); while (cap < need) cap *= 2; if (cap === o.cap) return; const g = new THREE.InstancedBufferGeometry(); g.index = o.base.index; for (const n in o.base.attributes) g.setAttribute(n, o.base.attributes[n]); o.arr = new Float32Array(cap * 8); o.ib = new THREE.InstancedInterleavedBuffer(o.arr, 8, 1); g.setAttribute('iA', new THREE.InterleavedBufferAttribute(o.ib, 4, 0)); g.setAttribute('iB', new THREE.InterleavedBufferAttribute(o.ib, 4, 4)); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6); o.mesh.geometry = g; o.cap = cap; }
   put(o, x, y, z, s, yaw, tint, burn, fall = 0) { const a = o.arr, q = o.n++ * 8; a[q] = x; a[q + 1] = y; a[q + 2] = z; a[q + 3] = s; a[q + 4] = yaw; a[q + 5] = tint; a[q + 6] = burn; a[q + 7] = fall; }
   update(camera, dt, quality) {
+    // Animate collapsing or shuddering destructible landmarks every frame
+    for (const L of this.landmarks) {
+      if (L.collapsed && L.collapseT > 0 && L.collapseT < 1) {
+        L.collapseT = Math.min(1, L.collapseT + dt / 0.65);
+        const u = L.collapseT;
+        const fall = u * u;
+        const shake = (1 - u) * 0.15;
+        L.intact.position.set(
+          Math.sin(u * 48 + L.id * 3.1) * shake,
+          -fall * L.sinkDist,
+          Math.cos(u * 41 + L.id * 5.7) * shake,
+        );
+        L.intact.rotation.set(
+          L.tiltX * (0.06 + fall * 0.34) + Math.sin(u * 34) * 0.024 * (1 - u),
+          (L.id % 2 ? 1 : -1) * fall * 0.14,
+          L.tiltZ * (0.06 + fall * 0.34) + Math.cos(u * 29) * 0.024 * (1 - u),
+        );
+        if (L.collapseT >= 1) {
+          L.intact.visible = false;
+          L.intact.position.set(0, -L.sinkDist, 0);
+        }
+      } else if (!L.collapsed && L.shakeT > 0) {
+        L.shakeT = Math.max(0, L.shakeT - dt);
+        const s = L.shakeT / 0.24;
+        const dmg = L.hpFrac < 0.7 ? (0.7 - L.hpFrac) / 0.7 : 0;
+        L.intact.position.set(
+          Math.sin(L.shakeT * 75 + L.id * 2.3) * 0.08 * s,
+          -dmg * 0.14,
+          Math.cos(L.shakeT * 68 + L.id * 4.1) * 0.08 * s,
+        );
+        L.intact.rotation.set(
+          L.tiltX * dmg * 0.055 + Math.sin(L.shakeT * 62) * 0.015 * s,
+          (L.id % 2 ? 1 : -1) * dmg * 0.025,
+          L.tiltZ * dmg * 0.055 + Math.cos(L.shakeT * 57) * 0.015 * s,
+        );
+      }
+    }
+
     for (const [i, b] of this.burn) if (b.t < 1) { b.t = Math.min(1, b.t + dt / 6); this.dirty = true; void i; }
     for (const [i, f] of this.fallen) {
       if (f.t < f.dur) {
@@ -274,8 +450,8 @@ export class Props {
       void i;
     }
     if (!this.dirty && this.last.distanceToSquared(camera.position) < 64) return;
-    this.dirty = false; this.last.copy(camera.position); const w = this.w, all = [...this.trees.flat(), ...this.rocks]; for (const o of all) o.n = 0;
-    for (const k of this.trees) for (const o of k) this.grow(o, w.treeX.length + 1); for (const o of this.rocks) this.grow(o, w.rockX.length + 1);
+    this.dirty = false; this.last.copy(camera.position); const w = this.w, all = [...this.trees.flat(), ...this.rocks, this.stumps]; for (const o of all) o.n = 0;
+    for (const k of this.trees) for (const o of k) this.grow(o, w.treeX.length + 1); for (const o of this.rocks) this.grow(o, w.rockX.length + 1); this.grow(this.stumps, this.fallen.size + 1);
     const R = quality.tree ** 2;
     for (let i = 0; i < w.treeX.length; i++) {
       const b = this.burn.get(i), f = this.fallen.get(i);
@@ -287,8 +463,14 @@ export class Props {
       const yOff = f ? -0.06 + Math.sin(fall) * 0.16 * s : -0.1;
       this.put(this.trees[w.treeK[i]][d < R ? 0 : 1], x, y + yOff, z, s, yaw, (i * 0.618) % 1, b ? b.t : 0, fall);
     }
+    for (const [i, f] of this.fallen) {
+      if (i < 0 || i >= w.treeX.length) continue;
+      const x = w.treeX[i], z = w.treeZ[i], y = w.h(x, z), s = w.treeS[i];
+      const b = this.burn.get(i);
+      this.put(this.stumps, x, y - 0.1, z, s, f.yaw, (i * 0.618) % 1, b ? b.t : 0, 0);
+    }
     for (let i = 0; i < w.rockX.length; i++) if (w.rockOn[i]) this.put(this.rocks[i % 3], w.rockX[i], w.h(w.rockX[i], w.rockZ[i]) + w.rockS[i] * 0.12, w.rockZ[i], w.rockS[i], i * 1.7, (i * 0.618) % 1, 0, 0);
-    for (const o of all) { o.mesh.visible = o.n > 0; o.mesh.geometry.instanceCount = o.n; o.ib.clearUpdateRanges(); o.ib.addUpdateRange(0, o.n * 8); o.ib.needsUpdate = true; }
+    for (const o of all) { o.mesh.visible = o.n > 0; o.mesh.geometry.instanceCount = o.n; if (o.n > 0) { o.ib.clearUpdateRanges(); o.ib.addUpdateRange(0, o.n * 8); o.ib.needsUpdate = true; } }
   }
   ignite(i) { this.burn.set(i, { t: 0 }); this.dirty = true; }
   topple(i, dirX = 0, dirZ = 0) {
@@ -368,16 +550,22 @@ export class Props {
   }
 
   buildLandmarks() {
+    if (!this.landmarkRoot) {
+      this.landmarkRoot = new THREE.Group();
+      this.scene.add(this.landmarkRoot);
+    }
     if (this.landmarks) {
-      for (const m of this.landmarks) { this.scene.remove(m); m.geometry.dispose(); }
+      for (const L of this.landmarks) {
+        for (const grp of [L.intact, L.rubble]) {
+          grp.traverse((ch) => { if (ch.isMesh && ch.geometry) ch.geometry.dispose(); });
+        }
+        this.landmarkRoot.remove(L.pivot);
+      }
       this.landmarks.length = 0;
     }
     const list = this.w.landmarks;
     if (!list || !list.length) return;
 
-    const stone = { P: [], N: [], C: [], I: [] };
-    const wood = { P: [], N: [], C: [], I: [] };
-    const banner = { P: [], N: [], C: [], W: [], I: [] };
     const rnd = mulberry((this.w.seed || 7) * 131 + 19);
 
     const STONE_WARM = rgb('#9e8f77');
@@ -401,19 +589,52 @@ export class Props {
       geo.dispose();
     };
 
+    const emitToGroup = (group, buf, mat, withWave = false) => {
+      if (!buf.P.length) return;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(buf.P, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(buf.N, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(buf.C, 3));
+      if (withWave) g.setAttribute('aWave', new THREE.Float32BufferAttribute(buf.W, 1));
+      g.setIndex(buf.I);
+      const m = new THREE.Mesh(g, mat);
+      m.castShadow = m.receiveShadow = true;
+      group.add(m);
+    };
+
+    const SINK_MAP = { arch: 8.6, tower: 9.8, stones: 7.2, wall: 3.9, camp: 8.2 };
+
     for (const lm of list) {
+      const stone = { P: [], N: [], C: [], I: [] };
+      const wood = { P: [], N: [], C: [], I: [] };
+      const banner = { P: [], N: [], C: [], W: [], I: [] };
+      const rStone = { P: [], N: [], C: [], I: [] };
+      const rWood = { P: [], N: [], C: [], I: [] };
+      const rBanner = { P: [], N: [], C: [], W: [], I: [] };
+
+      const baseY = this.w.h(lm.x, lm.z);
+      const pivot = new THREE.Group();
+      pivot.position.set(lm.x, baseY, lm.z);
+      this.landmarkRoot.add(pivot);
+
+      const intact = new THREE.Group();
+      const rubble = new THREE.Group();
+      rubble.visible = false;
+      pivot.add(intact, rubble);
+
       const cy = Math.cos(lm.yaw), sy = Math.sin(lm.yaw), sc = lm.scale || 1;
       const wx = (lx, lz) => lm.x + (lx * cy + lz * sy) * sc;
       const wz = (lx, lz) => lm.z + (-lx * sy + lz * cy) * sc;
       const gh = (lx, lz) => this.w.h(wx(lx, lz), wz(lx, lz));
 
+      // Place geometry in pivot-local coordinates so world position is exact and intact pivots cleanly around (lm.x, baseY, lm.z)
       const place = (buf, geo, lx, wy, lz, rx = 0, ry = 0, rz = 0, col = STONE_WARM, k = 1, jitter = 0.24) => {
         if (sc !== 1) geo.scale(sc, sc, sc);
         if (rx) geo.rotateX(rx);
         if (rz) geo.rotateZ(rz);
         if (ry) geo.rotateY(ry);
         if (lm.yaw) geo.rotateY(lm.yaw);
-        geo.translate(wx(lx, lz), wy, wz(lx, lz));
+        geo.translate(wx(lx, lz) - lm.x, wy - baseY, wz(lx, lz) - lm.z);
         push(buf, geo, col, k, jitter);
       };
 
@@ -429,6 +650,26 @@ export class Props {
         place(buf, new THREE.ConeGeometry(r, h, seg), lx, wy, lz, rx, ry, rz, col, k, jitter);
       };
 
+      const addBannerQuadTo = (buf, p0, p1, p2, p3, w0, w1, col) => {
+        const o = buf.P.length / 3;
+        const pts = [p0, p1, p2, p3];
+        const ws = [w0, w1, w1, w0];
+        const wp0 = [wx(p0[0], p0[2]), p0[1], wz(p0[0], p0[2])];
+        const wp1 = [wx(p1[0], p1[2]), p1[1], wz(p1[0], p1[2])];
+        const wp3 = [wx(p3[0], p3[2]), p3[1], wz(p3[0], p3[2])];
+        const ex = wp1[0] - wp0[0], ey = wp1[1] - wp0[1], ez = wp1[2] - wp0[2];
+        const fx = wp3[0] - wp0[0], fy = wp3[1] - wp0[1], fz = wp3[2] - wp0[2];
+        let nx = ey * fz - ez * fy, ny = ez * fx - ex * fz, nz = ex * fy - ey * fx;
+        const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+        for (let q = 0; q < 4; q++) {
+          buf.P.push(wx(pts[q][0], pts[q][2]) - lm.x, pts[q][1] - baseY, wz(pts[q][0], pts[q][2]) - lm.z);
+          buf.N.push(nx, ny, nz);
+          buf.C.push(col[0], col[1], col[2]);
+          buf.W.push(ws[q]);
+        }
+        buf.I.push(o, o + 1, o + 2, o, o + 2, o + 3);
+      };
+
       if (lm.kind === 'arch') {
         // Weathered Roman Triumphal / Aqueduct Stone Archway + flanking ruined columns
         const yL = gh(-4.2, 0), yR = gh(4.2, 0);
@@ -439,25 +680,20 @@ export class Props {
         // Twin stepped plinths, fluted ashlar piers & carved impost capitals
         for (const s of [-1, 1]) {
           const px = s * 4.2, gy = s < 0 ? yL : yR;
-          // Deep foundation skirt embedded well into sloped ground
           const baseTop = gy + 0.52, baseH = baseTop - footY;
           box(stone, px, footY + baseH * 0.5, 0, 2.55, baseH, 2.35, 0, 0, 0, STONE_WARM, 0.86);
-          // Stepped plinth courses
           box(stone, px, gy + 0.82, 0, 2.2, 0.62, 2.02, 0, 0, 0, STONE_WARM, 0.96);
           box(stone, px, gy + 1.24, 0, 1.94, 0.24, 1.78, 0, 0, 0, STONE_WARM, 1.05);
-          // Main pier shaft rising from deep foundation to arch spring
           box(stone, px, footY + pierH * 0.5, 0, 1.68, pierH, 1.56, 0, 0, 0, STONE_WARM, 1.0);
-          // Vertical fluted pilasters on front & back pier faces
           for (const fz of [-0.78, 0.78]) for (const fx of [-0.46, 0, 0.46]) {
             const flH = Math.max(1.2, springY - (gy + 1.34));
             box(stone, px + fx, gy + 1.34 + flH * 0.5, fz, 0.22, flH, 0.14, 0, 0, 0, STONE_WARM, 1.08);
           }
-          // Carved stone impost capital at spring line
           box(stone, px, springY + 0.14, 0, 2.08, 0.28, 1.92, 0, 0, 0, STONE_WARM, 1.12);
           box(stone, px, springY + 0.38, 0, 2.26, 0.2, 2.08, 0, 0, 0, STONE_WARM, 1.16);
         }
 
-        // Curved stone voussoir arch spanning from lx = -4.2 to +4.2 (center at 0, springY + 0.42)
+        // Curved stone voussoir arch spanning from lx = -4.2 to +4.2
         const archCY = springY + 0.42, R = 3.72, segs = 17;
         for (let q = 0; q < segs; q++) {
           const theta = Math.PI * (q + 0.5) / segs;
@@ -473,54 +709,74 @@ export class Props {
         // Spandrel masonry shoulders & broken weathered cornice entablature
         const entY = archCY + R + 0.58;
         for (const s of [-1, 1]) {
-          // Outer vertical spandrel cheek above pier
           const spH = entY - (springY + 0.48);
           box(stone, s * 4.45, springY + 0.48 + spH * 0.5, 0, 1.25, spH, 1.44, 0, 0, 0, STONE_WARM, 0.95);
-          // Shoulder fill above arch haunch
           box(stone, s * 3.15, entY - 0.85, 0, 1.65, 1.55, 1.4, 0, 0, 0, STONE_WARM, 0.93);
           box(stone, s * 1.85, entY - 0.42, 0, 1.45, 0.78, 1.38, 0, 0, 0, STONE_WARM, 0.96);
         }
-        // Weathered asymmetrical architrave & broken cornice blocks on top
         const corniceBlocks = [
           [-4.55, 0.25, 1.65, 0.48, 1.85, 1.08],
           [-2.75, 0.28, 2.0, 0.54, 1.85, 1.05],
           [-0.55, 0.3, 2.4, 0.56, 1.88, 1.1],
           [1.85, 0.22, 2.1, 0.44, 1.82, 1.02],
-          [3.75, 0.1, 1.45, 0.26, 1.65, 0.94], // crumbling broken right corner
-          [-3.8, 0.76, 2.8, 0.52, 1.55, 1.12], // surviving upper attic block left
-          [-0.9, 0.78, 2.6, 0.56, 1.55, 1.14], // surviving upper attic center
-          [1.55, 0.62, 1.35, 0.32, 1.48, 1.0], // snapped attic ruin edge
+          [3.75, 0.1, 1.45, 0.26, 1.65, 0.94],
+          [-3.8, 0.76, 2.8, 0.52, 1.55, 1.12],
+          [-0.9, 0.78, 2.6, 0.56, 1.55, 1.14],
+          [1.55, 0.62, 1.35, 0.32, 1.48, 1.0],
         ];
         for (const [cx, dy, sx, sy2, sz, shade] of corniceBlocks) {
           box(stone, cx, entY + dy, 0, sx, sy2, sz, 0, 0, (rnd() - 0.5) * 0.03, STONE_WARM, shade);
         }
 
-        // Flanking intact left column at (-8.8, 0.4)
+        // Flanking intact left column & broken right column
         const gyCL = gh(-8.8, 0.4);
         box(stone, -8.8, gyCL - 0.25, 0.4, 1.58, 1.65, 1.58, 0, 0, 0, STONE_WARM, 0.9);
         box(stone, -8.8, gyCL + 0.72, 0.4, 1.28, 0.32, 1.28, 0, 0, 0, STONE_WARM, 1.04);
         cyl(stone, -8.8, gyCL + 3.4, 0.4, 0.46, 0.53, 5.1, 12, 0, 0, 0, STONE_WARM, 1.06);
         box(stone, -8.8, gyCL + 6.08, 0.4, 1.26, 0.34, 1.26, 0, 0.05, 0, STONE_WARM, 1.14);
 
-        // Flanking broken half-height right column at (8.8, -0.3) + fallen column drum on the grass
         const gyCR = gh(8.8, -0.3);
         box(stone, 8.8, gyCR - 0.25, -0.3, 1.56, 1.65, 1.56, 0, 0, 0, STONE_WARM, 0.9);
         box(stone, 8.8, gyCR + 0.7, -0.3, 1.26, 0.3, 1.26, 0, 0, 0, STONE_WARM, 1.02);
         cyl(stone, 8.8, gyCR + 2.05, -0.3, 0.49, 0.53, 2.45, 12, 0, 0, 0, STONE_WARM, 1.04);
-        // Jagged fractured break cap on top of broken column
         box(stone, 8.68, gyCR + 3.36, -0.36, 0.62, 0.36, 0.58, 0.22, 0.4, -0.28, STONE_WARM, 0.96);
 
-        // Fallen column drum resting naturally on the grass beside the broken right column
         const gyDrum = gh(10.55, 1.25);
         cyl(stone, 10.55, gyDrum + 0.28, 1.25, 0.46, 0.49, 2.35, 12, Math.PI / 2, 0.48, 0.06, STONE_WARM, 1.02);
 
-        // Scattered weathered ashlar rubble blocks around the ruin bases
-        const rubble = [[-6.5, 1.4, 0.9, 0.52, 0.68], [6.2, -1.5, 1.05, 0.48, 0.72], [8.1, 1.65, 0.78, 0.44, 0.65], [-2.1, 1.9, 0.85, 0.38, 0.62]];
-        for (const [rx, rz, sx, sy2, sz] of rubble) {
+        const baseRubble = [[-6.5, 1.4, 0.9, 0.52, 0.68], [6.2, -1.5, 1.05, 0.48, 0.72], [8.1, 1.65, 0.78, 0.44, 0.65], [-2.1, 1.9, 0.85, 0.38, 0.62]];
+        for (const [rx, rz, sx, sy2, sz] of baseRubble) {
           box(stone, rx, gh(rx, rz) + sy2 * 0.28, rz, sx, sy2, sz, (rnd() - 0.5) * 0.24, rnd() * 3.14, (rnd() - 0.5) * 0.22, STONE_WARM, 0.92);
         }
+
+        // ---- Collapsed Arch Rubble Pile ----
+        // Jagged shattered pier & column footing stumps embedded in terrain
+        for (const [px, pz, w, d, h] of [[-4.2, 0, 2.45, 2.25, 1.25], [4.2, 0, 2.4, 2.2, 1.05], [-8.8, 0.4, 1.5, 1.5, 0.85], [8.8, -0.3, 1.48, 1.48, 0.75]]) {
+          const gy = gh(px, pz);
+          box(rStone, px, gy - 0.35 + h * 0.5, pz, w, h + 0.7, d, (rnd() - 0.5) * 0.08, (rnd() - 0.5) * 0.06, (rnd() - 0.5) * 0.08, STONE_WARM, 0.84);
+        }
+        // Shattered fallen column drums
+        for (const [dx, dz, len, ry] of [[-7.2, 1.8, 2.4, 0.65], [-9.6, -1.7, 2.0, -0.45], [9.8, 1.3, 2.35, 0.48], [6.8, -1.5, 1.6, 1.15]]) {
+          cyl(rStone, dx, gh(dx, dz) + 0.28, dz, 0.46, 0.51, len, 10, Math.PI / 2, ry, (rnd() - 0.5) * 0.14, STONE_WARM, 0.96);
+        }
+        // Cracked fallen lintels & arch voussoir slabs
+        for (const [lx, lz, sx, sy2, sz, rx, ry, rz] of [
+          [-1.5, 0.6, 2.8, 0.72, 1.65, 0.18, 0.25, -0.22],
+          [1.9, -0.8, 2.5, 0.68, 1.55, -0.22, -0.35, 0.18],
+          [-4.8, -1.6, 2.1, 0.58, 1.35, 0.14, 0.6, 0.24],
+          [3.6, 1.9, 2.2, 0.62, 1.45, -0.16, -0.5, -0.18],
+        ]) {
+          box(rStone, lx, gh(lx, lz) + sy2 * 0.34, lz, sx, sy2, sz, rx, ry, rz, STONE_WARM, 0.98);
+        }
+        // Scattered weathered ashlar blocks across the collapsed footprint
+        for (let q = 0; q < 28; q++) {
+          const rx = (rnd() - 0.5) * 19.2;
+          const rz = (rnd() - 0.5) * 6.8;
+          const sx = 0.62 + rnd() * 0.92, sy2 = 0.34 + rnd() * 0.55, sz = 0.52 + rnd() * 0.84;
+          box(rStone, rx, gh(rx, rz) + sy2 * 0.26, rz, sx, sy2, sz, (rnd() - 0.5) * 0.48, rnd() * 3.14, (rnd() - 0.5) * 0.48, STONE_WARM, 0.86);
+        }
       } else if (lm.kind === 'tower') {
-        // Ruined Hilltop Roman Stone Watchtower (r ~ 3.4m, h ~ 8.5m) with battered base, arrow slits & jagged crenellations
+        // Ruined Hilltop Roman Stone Watchtower
         let minY = gh(0, 0), maxY = minY;
         for (let k = 0; k < 8; k++) {
           const a = k / 8 * Math.PI * 2;
@@ -534,14 +790,10 @@ export class Props {
         const wallTop = maxY + 8.35;
         const wallH = wallTop - plinthTop;
 
-        // Battered lower stone plinth/talus embedded deeply around the entire hilltop perimeter
         cyl(stone, 0, footY + plinthH * 0.5, 0, 3.38, 3.92, plinthH, 12, 0, 0, 0, STONE_WARM, 0.9);
-        // Protruding weathered stone stringcourse belt
         cyl(stone, 0, plinthTop + 0.12, 0, 3.52, 3.52, 0.28, 12, 0, 0, 0, STONE_WARM, 1.08);
-        // Recessed interior battlement floor so high camera angles see stone inside the hollow tower
         cyl(stone, 0, wallTop - 1.15, 0, 2.86, 2.86, 0.42, 12, 0, 0, 0, STONE_GRANITE, 0.72);
 
-        // 12 perimeter stone wall bays with recessed dark arrow slits & arched doorway
         const segs = 12, rWall = 3.16, bayW = 1.78, wallT = 0.66;
         for (let k = 0; k < segs; k++) {
           const a = k / segs * Math.PI * 2;
@@ -552,7 +804,6 @@ export class Props {
 
           if (isDoor) {
             const doorH = 2.4, upperH = Math.max(1.2, wallH - doorH);
-            // Door jambs & heavy stone lintel + deep dark recessed backing
             box(stone, bx - Math.cos(a) * 0.72, plinthTop + doorH * 0.5, bz + Math.sin(a) * 0.72, 0.36, doorH, wallT, 0, a, 0, STONE_WARM, 1.02);
             box(stone, bx + Math.cos(a) * 0.72, plinthTop + doorH * 0.5, bz - Math.sin(a) * 0.72, 0.36, doorH, wallT, 0, a, 0, STONE_WARM, 1.02);
             box(stone, Math.sin(a) * (rWall - 0.32), plinthTop + doorH * 0.5, Math.cos(a) * (rWall - 0.32), 1.18, doorH, 0.14, 0, a, 0, STONE_DARK, 1.0, 0.05);
@@ -561,28 +812,24 @@ export class Props {
           } else if (isSlit) {
             const slitBot = plinthTop + wallH * 0.32, slitTop = plinthTop + wallH * 0.68;
             const lowH = slitBot - plinthTop, midH = slitTop - slitBot, highH = wallTop - slitTop;
-            // Lower wall, upper wall, left & right cheeks around a crisp 0.26m vertical arrow slit
             box(stone, bx, plinthTop + lowH * 0.5, bz, bayW, lowH, wallT, 0, a, 0, STONE_WARM, 0.98);
             box(stone, bx, slitTop + highH * 0.5, bz, bayW, highH, wallT, 0, a, 0, STONE_WARM, 1.0);
             box(stone, bx - Math.cos(a) * 0.52, slitBot + midH * 0.5, bz + Math.sin(a) * 0.52, 0.76, midH, wallT, 0, a, 0, STONE_WARM, 1.02);
             box(stone, bx + Math.cos(a) * 0.52, slitBot + midH * 0.5, bz - Math.sin(a) * 0.52, 0.76, midH, wallT, 0, a, 0, STONE_WARM, 1.02);
             box(stone, Math.sin(a) * (rWall - 0.28), slitBot + midH * 0.5, Math.cos(a) * (rWall - 0.28), 0.52, midH + 0.1, 0.14, 0, a, 0, STONE_DARK, 1.0, 0.05);
           } else if (isBreach) {
-            // Ruined jagged crumbling breach on the upper east face
             const hBay = wallH * (k === 3 ? 0.66 : 0.78);
             box(stone, bx, plinthTop + hBay * 0.5, bz, bayW, hBay, wallT, 0, a, 0, STONE_WARM, 0.94);
           } else {
             box(stone, bx, plinthTop + wallH * 0.5, bz, bayW, wallH, wallT, 0, a, 0, STONE_WARM, 0.98);
           }
 
-          // Protruding machicolation corbels & crenellated parapet merlons (intact & jagged ruined mix)
           if (!isBreach) {
             const cx = Math.sin(a) * (rWall + 0.22), cz = Math.cos(a) * (rWall + 0.22);
             box(stone, cx, wallTop - 0.18, cz, 0.44, 0.5, 0.52, 0, a, 0, STONE_WARM, 1.08);
             const parapH = (k === 2 || k === 5) ? 0.58 : 0.92;
             box(stone, Math.sin(a) * (rWall + 0.08), wallTop + parapH * 0.5, Math.cos(a) * (rWall + 0.08), bayW + 0.08, parapH, 0.56, 0, a, 0, STONE_WARM, 1.04);
             if (k % 2 === 0 && k !== 2) {
-              // Surviving crenel merlon + weathered capstone
               const mx = Math.sin(a) * (rWall + 0.08), mz = Math.cos(a) * (rWall + 0.08);
               box(stone, mx, wallTop + parapH + 0.46, mz, 1.08, 0.92, 0.54, 0, a, 0, STONE_WARM, 1.08);
               box(stone, mx, wallTop + parapH + 0.98, mz, 1.2, 0.16, 0.66, 0, a, 0, STONE_WARM, 1.15);
@@ -590,15 +837,41 @@ export class Props {
           }
         }
 
-        // Scattered fallen masonry blocks & rubble piled beneath the breached side & base
         for (let q = 0; q < 9; q++) {
           const a = q * 0.72 + 1.15, dist = 4.15 + rnd() * 1.9;
           const rx = Math.sin(a) * dist, rz = Math.cos(a) * dist;
           const sx = 0.65 + rnd() * 0.65, sy2 = 0.36 + rnd() * 0.42, sz = 0.55 + rnd() * 0.55;
           box(stone, rx, gh(rx, rz) + sy2 * 0.26, rz, sx, sy2, sz, (rnd() - 0.5) * 0.28, rnd() * 3.14, (rnd() - 0.5) * 0.28, STONE_WARM, 0.88);
         }
+
+        // ---- Collapsed Watchtower Rubble Mound ----
+        // Broken jagged circular base plinth stump & central stone fill mound
+        const lowPlinthH = (maxY + 0.95) - footY;
+        cyl(rStone, 0, footY + lowPlinthH * 0.5, 0, 3.55, 4.05, lowPlinthH, 12, 0, 0, 0, STONE_WARM, 0.84);
+        cyl(rStone, 0, maxY + 0.65, 0, 1.8, 3.3, 1.35, 9, 0.06, 0.4, -0.05, STONE_GRANITE, 0.82);
+        // Jagged surviving tooth segments around the shattered rim
+        for (let k = 0; k < 10; k++) {
+          if (k % 3 === 1) continue;
+          const a = k / 10 * Math.PI * 2;
+          const bx = Math.sin(a) * 3.25, bz = Math.cos(a) * 3.25;
+          const sh = 0.85 + rnd() * 1.15;
+          box(rStone, bx, gh(bx, bz) + sh * 0.35, bz, 1.55, sh, 0.78, (rnd() - 0.5) * 0.22, a, (rnd() - 0.5) * 0.2, STONE_WARM, 0.92);
+        }
+        // Fallen cracked parapet slabs & heavy lintels tumbled outward
+        for (let q = 0; q < 5; q++) {
+          const a = q * 1.25 + 0.4, dist = 2.6 + rnd() * 2.8;
+          const rx = Math.sin(a) * dist, rz = Math.cos(a) * dist;
+          box(rStone, rx, gh(rx, rz) + 0.34, rz, 1.85 + rnd() * 0.7, 0.54, 1.15 + rnd() * 0.4, (rnd() - 0.5) * 0.4, a + 0.4, (rnd() - 0.5) * 0.4, STONE_WARM, 0.98);
+        }
+        // 30 tumbled weathered ashlar stone blocks spread across the hilltop
+        for (let q = 0; q < 30; q++) {
+          const a = rnd() * 6.2832, dist = 0.8 + Math.sqrt(rnd()) * 5.6;
+          const rx = Math.sin(a) * dist, rz = Math.cos(a) * dist;
+          const sx = 0.55 + rnd() * 0.85, sy2 = 0.34 + rnd() * 0.52, sz = 0.48 + rnd() * 0.78;
+          box(rStone, rx, gh(rx, rz) + sy2 * 0.28 + (dist < 2.8 ? 0.45 : 0), rz, sx, sy2, sz, (rnd() - 0.5) * 0.55, rnd() * 3.14, (rnd() - 0.5) * 0.55, STONE_WARM, 0.88);
+        }
       } else if (lm.kind === 'stones') {
-        // Circle of 6 towering tilted mossy granite monoliths (h ~ 4.5-6.5m) with weathered capstones & central altar slab
+        // Circle of 6 towering tilted mossy granite monoliths
         for (let i = 0; i < 6; i++) {
           const a = i / 6 * Math.PI * 2 + 0.3;
           const mx = Math.cos(a) * 6.8, mz = Math.sin(a) * 6.8;
@@ -608,13 +881,11 @@ export class Props {
           const totH = h + embed;
           const tiltIn = (i % 2 === 0 ? 1 : -1) * (0.05 + (i % 3) * 0.028);
           const tiltSide = ((i % 3) - 1) * 0.045;
-          // Faceted tapered standing granite monolith
           const mono = new THREE.CylinderGeometry(0.56 + (i % 2) * 0.1, 0.78 + (i % 3) * 0.08, totH, 6);
           mono.scale(1.22, 1, 0.72);
           const mYaw = -a + Math.PI / 2;
           place(stone, mono, mx, gy - embed + totH * 0.5, mz, tiltIn, mYaw, tiltSide, STONE_GRANITE, 0.94);
 
-          // Weathered flat capstones perched squarely atop 3 of the monoliths (shifted to match monolith lean)
           if (i === 0 || i === 2 || i === 4) {
             const halfH = totH * 0.5;
             const lxOff = -Math.sin(tiltSide) * halfH, lzOff = Math.sin(tiltIn) * halfH;
@@ -623,36 +894,58 @@ export class Props {
             const topY = gy - embed + totH * 0.5 + halfH * Math.cos(tiltIn) * Math.cos(tiltSide) - 0.08;
             box(stone, capX, topY + 0.2, capZ, 2.05, 0.48, 1.36, tiltIn * 0.4, mYaw, tiltSide * 0.4, STONE_GRANITE, 1.06);
           }
+
+          // ---- Collapsed Monolith Stump + Shattered Toppled Shaft ----
+          const stumpH = 0.75 + (i % 3) * 0.28;
+          const stGeo = new THREE.CylinderGeometry(0.68, 0.84, stumpH + 0.9, 6);
+          stGeo.scale(1.2, 1, 0.72);
+          place(rStone, stGeo, mx, gy - 0.45 + stumpH * 0.5, mz, (rnd() - 0.5) * 0.18, mYaw, (rnd() - 0.5) * 0.18, STONE_GRANITE, 0.88);
+          const fDist = 2.1 + rnd() * 1.4;
+          const fx = mx + Math.cos(a + 0.45) * fDist * (i % 2 ? 1 : -0.8);
+          const fz = mz + Math.sin(a + 0.45) * fDist * (i % 2 ? 1 : -0.8);
+          const shaft = new THREE.CylinderGeometry(0.54, 0.68, 2.8 + rnd() * 1.2, 6);
+          shaft.scale(1.15, 1, 0.72);
+          place(rStone, shaft, fx, gh(fx, fz) + 0.34, fz, Math.PI / 2 + (rnd() - 0.5) * 0.16, a + 0.6, (rnd() - 0.5) * 0.18, STONE_GRANITE, 0.94);
+          if (i === 0 || i === 2 || i === 4) {
+            const cx = fx + Math.cos(a) * 1.2, cz = fz + Math.sin(a) * 1.2;
+            box(rStone, cx, gh(cx, cz) + 0.24, cz, 1.95, 0.46, 1.28, (rnd() - 0.5) * 0.28, a + 0.8, (rnd() - 0.5) * 0.26, STONE_GRANITE, 1.0);
+          }
         }
-        // Fallen weathered monolith capstone resting in the grass near monolith 1
         const fmx = Math.cos(1.35) * 5.2, fmz = Math.sin(1.35) * 5.2;
         box(stone, fmx, gh(fmx, fmz) + 0.22, fmz, 2.15, 0.48, 1.28, 0.08, 0.72, -0.1, STONE_GRANITE, 0.92);
 
-        // Central ancient altar slab & stepped stone dais
         const gyC = gh(0, 0);
         const dais = new THREE.CylinderGeometry(2.55, 2.95, 1.25, 8);
         place(stone, dais, 0, gyC - 0.45, 0, 0, 0.3, 0, STONE_GRANITE, 0.86);
         box(stone, -1.05, gyC + 0.52, 0, 0.62, 0.95, 1.48, 0, 0, 0, STONE_GRANITE, 0.92);
         box(stone, 1.05, gyC + 0.52, 0, 0.62, 0.95, 1.48, 0, 0, 0, STONE_GRANITE, 0.92);
         box(stone, 0, gyC + 1.16, 0, 3.25, 0.46, 1.92, 0.02, 0, -0.02, STONE_GRANITE, 1.08);
+
+        // Cracked central altar & scattered granite boulders in rubble
+        const rDais = new THREE.CylinderGeometry(2.45, 2.9, 0.9, 8);
+        place(rStone, rDais, 0, gyC - 0.38, 0, 0, 0.3, 0, STONE_GRANITE, 0.82);
+        box(rStone, -0.95, gyC + 0.28, 0.2, 1.75, 0.46, 1.85, 0.14, 0.18, -0.24, STONE_GRANITE, 0.96);
+        box(rStone, 1.1, gyC + 0.24, -0.25, 1.65, 0.44, 1.75, -0.18, -0.22, 0.28, STONE_GRANITE, 0.92);
+        for (let q = 0; q < 18; q++) {
+          const a = rnd() * 6.2832, dist = 1.8 + rnd() * 6.8;
+          const rx = Math.cos(a) * dist, rz = Math.sin(a) * dist;
+          const sx = 0.58 + rnd() * 0.82, sy2 = 0.34 + rnd() * 0.48, sz = 0.52 + rnd() * 0.72;
+          box(rStone, rx, gh(rx, rz) + sy2 * 0.25, rz, sx, sy2, sz, (rnd() - 0.5) * 0.45, rnd() * 3.14, (rnd() - 0.5) * 0.45, STONE_GRANITE, 0.88);
+        }
       } else if (lm.kind === 'wall') {
-        // Low weathered mossy Roman stone boundary wall (~15m long) with broken middle gap & scattered rubble
+        // Low weathered mossy Roman stone boundary wall
         for (const wing of [-1, 1]) {
-          // End pier at +-7.4m
           const ex = wing * 7.4, gyE = gh(ex, 0);
           box(stone, ex, gyE + 0.65, 0, 1.22, 3.1, 1.22, 0, 0, 0, STONE_WARM, 1.02);
           box(stone, ex, gyE + 2.28, 0, 1.42, 0.22, 1.42, 0, 0, 0, STONE_WARM, 1.12);
           cone(stone, ex, gyE + 2.6, 0, 0.88, 0.44, 4, 0, Math.PI / 4, 0, STONE_WARM, 1.16);
 
-          // 5 staggered ashlar wall bays per wing stepping down toward the ruined center breach
           for (let b = 0; b < 5; b++) {
             const lx = wing * (6.2 - b * 1.22);
             const gy = gh(lx, 0);
             const bayH = b === 4 ? 0.82 : b === 3 ? 1.38 : 1.92 + (b % 2) * 0.18;
             const embed = 0.95;
-            // Lower foundation & core wall course
             box(stone, lx, gy - embed + (bayH + embed) * 0.5, 0, 1.28, bayH + embed, 0.92, 0, 0, 0, STONE_WARM, 0.94 + (b % 2) * 0.08);
-            // Weathered stone coping slab on intact outer bays
             if (b < 3) {
               box(stone, lx, gy + bayH + 0.1, 0, 1.32, 0.24, 1.12, 0, 0, (rnd() - 0.5) * 0.04, STONE_WARM, 1.12);
             } else if (b === 3) {
@@ -660,7 +953,6 @@ export class Props {
             }
           }
         }
-        // Fallen ashlar rubble spilling through the broken middle gap & along wall base
         const wallRubble = [
           [-0.45, 0.2, 0.86, 0.44, 0.62], [0.42, -0.35, 0.78, 0.4, 0.58], [0.05, 0.95, 0.92, 0.36, 0.66],
           [-2.2, 1.05, 0.74, 0.42, 0.55], [2.6, -0.92, 0.82, 0.38, 0.6], [-4.8, -1.1, 0.68, 0.34, 0.52],
@@ -668,22 +960,40 @@ export class Props {
         for (const [rx, rz, sx, sy2, sz] of wallRubble) {
           box(stone, rx, gh(rx, rz) + sy2 * 0.24, rz, sx, sy2, sz, (rnd() - 0.5) * 0.24, rnd() * 3.14, (rnd() - 0.5) * 0.24, STONE_WARM, 0.9);
         }
+
+        // ---- Collapsed Boundary Wall Rubble Line ----
+        for (const wing of [-1, 1]) {
+          const ex = wing * 7.4;
+          box(rStone, ex, gh(ex, 0) + 0.18, 0, 1.28, 1.1, 1.28, (rnd() - 0.5) * 0.12, 0.06, (rnd() - 0.5) * 0.14, STONE_WARM, 0.88);
+          cone(rStone, ex + wing * 0.7, gh(ex + wing * 0.7, 1.15) + 0.24, 1.15, 0.84, 0.44, 4, 0.9, 0.5, 0.4, STONE_WARM, 1.06);
+          for (let b = 0; b < 4; b++) {
+            const lx = wing * (6.0 - b * 1.45);
+            const gy = gh(lx, 0);
+            const h = 0.42 + rnd() * 0.38;
+            box(rStone, lx, gy - 0.25 + h * 0.5, 0, 1.38, h + 0.55, 0.95, 0, (rnd() - 0.5) * 0.1, (rnd() - 0.5) * 0.12, STONE_WARM, 0.88);
+          }
+        }
+        // Fallen coping lintels & scattered ashlar masonry along the demolished wall line
+        for (let q = 0; q < 24; q++) {
+          const rx = (rnd() - 0.5) * 16.4;
+          const rz = (rnd() - 0.5) * 4.8;
+          const sx = 0.58 + rnd() * 0.88, sy2 = 0.26 + rnd() * 0.44, sz = 0.48 + rnd() * 0.72;
+          box(rStone, rx, gh(rx, rz) + sy2 * 0.25, rz, sx, sy2, sz, (rnd() - 0.5) * 0.45, rnd() * 3.14, (rnd() - 0.5) * 0.45, STONE_WARM, 0.9);
+        }
       } else if (lm.kind === 'camp') {
-        // Defensive sharpened wooden oak palisade stakes, cross-beams, braces & tall twin camp banner poles with waving pennons
+        // Defensive sharpened wooden oak palisade stakes, cross-beams, braces & tall twin camp banner poles
         const stakes = 26;
         for (let i = 0; i < stakes; i++) {
           const f = i / (stakes - 1);
           const lz = -7.8 + f * 15.6;
-          // Small tactical gap near center so stakes read as twin defensive cheveaux-de-frise wings
           if (Math.abs(lz) < 0.75) continue;
           const lx = (rnd() - 0.5) * 0.24;
           const gy = gh(lx, lz);
           const h = 2.45 + rnd() * 0.65;
           const embed = 0.95;
           const rad = 0.13 + rnd() * 0.045;
-          const tilt = 0.26 + rnd() * 0.1; // leans outward toward +X (into the valley)
+          const tilt = 0.26 + rnd() * 0.1;
           const totH = h + embed;
-          // Stake shaft & sharpened pale oak tip (collinear outward lean toward +X)
           const cx = lx + Math.sin(tilt) * (h * 0.5 - embed * 0.5);
           const cy2 = gy + Math.cos(tilt) * (h * 0.5 - embed * 0.5);
           cyl(wood, cx, cy2, lz, rad * 0.88, rad, totH, 7, 0, 0, -tilt, OAK, 0.92);
@@ -692,64 +1002,35 @@ export class Props {
           cone(wood, tipX, tipY, lz, rad * 0.9, 0.54, 7, 0, 0, -tilt, OAK_PALE, 1.06);
         }
 
-        // Heavy oak cross-beams & rear angled brace struts on both palisade wings
         for (const s of [-1, 1]) {
           const zMid = s * 4.35, gyM = gh(0, zMid);
           const zLo = s > 0 ? 1.2 : -7.5, zHi = s > 0 ? 7.5 : -1.2;
           const rxBeam = -Math.atan2(gh(0, zHi) - gh(0, zLo), 6.3);
           box(wood, -0.04, gyM + 0.88, zMid, 0.22, 0.22, 6.7, rxBeam, 0, 0, OAK, 0.84);
           box(wood, 0.26, gyM + 1.68, zMid, 0.2, 0.2, 6.6, rxBeam, 0, 0, OAK, 0.88);
-          // Rear diagonal timber braces anchored firmly into the earth behind the palisade, leaning forward to brace the upper rail
           for (const bz of [s * 2.1, s * 5.8]) {
             const gyBr = gh(-0.7, bz);
             cyl(wood, -0.56, gyBr + 0.66, bz, 0.11, 0.13, 2.55, 6, 0, 0, -0.63, OAK, 0.8);
           }
         }
 
-        // Tall twin camp banner poles at (0.15, -6.2) & (0.15, +6.2) with weathered crimson/gold pennons & vexillum
         for (const pz of [-6.2, 6.2]) {
           const px = 0.15, gyP = gh(px, pz);
           const poleH = 7.4, embed = 1.0;
-          // Stone & earth anchor cairn around pole foot
           cyl(stone, px, gyP + 0.05, pz, 0.55, 0.78, 0.72, 7, 0, 0, 0, STONE_GRANITE, 0.85);
-          // Tall oak banner pole + gilded crossbar & spear-point finial
           cyl(wood, px, gyP - embed + (poleH + embed) * 0.5, pz, 0.085, 0.125, poleH + embed, 8, 0, 0, 0, OAK, 0.9);
           const topY = gyP + poleH;
           cyl(wood, px + 0.04, topY - 0.95, pz, 0.045, 0.045, 1.48, 6, Math.PI / 2, 0, 0, GOLD, 1.05);
           cone(wood, px, topY + 0.28, pz, 0.11, 0.56, 6, 0, 0, 0, GOLD, 1.15);
 
-          // Helper to append a wind-rippling banner quad strip in landmark-local coordinates
-          const addBannerQuad = (p0, p1, p2, p3, w0, w1, col) => {
-            const o = banner.P.length / 3;
-            const pts = [p0, p1, p2, p3];
-            const ws = [w0, w1, w1, w0];
-            // Compute geometric normal in world space
-            const wp0 = [wx(p0[0], p0[2]), p0[1], wz(p0[0], p0[2])];
-            const wp1 = [wx(p1[0], p1[2]), p1[1], wz(p1[0], p1[2])];
-            const wp3 = [wx(p3[0], p3[2]), p3[1], wz(p3[0], p3[2])];
-            const ex = wp1[0] - wp0[0], ey = wp1[1] - wp0[1], ez = wp1[2] - wp0[2];
-            const fx = wp3[0] - wp0[0], fy = wp3[1] - wp0[1], fz = wp3[2] - wp0[2];
-            let nx = ey * fz - ez * fy, ny = ez * fx - ex * fz, nz = ex * fy - ey * fx;
-            const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
-            for (let q = 0; q < 4; q++) {
-              banner.P.push(wx(pts[q][0], pts[q][2]), pts[q][1], wz(pts[q][0], pts[q][2]));
-              banner.N.push(nx, ny, nz);
-              banner.C.push(col[0], col[1], col[2]);
-              banner.W.push(ws[q]);
-            }
-            banner.I.push(o, o + 1, o + 2, o, o + 2, o + 3);
-          };
-
-          // Hanging Roman vexillum standard suspended from the crossbar (subdivided for smooth breeze sway)
           const vTop = topY - 0.98, vH = 1.65, vW = 0.62, vSegs = 6;
           for (let s = 0; s < vSegs; s++) {
             const t0 = s / vSegs, t1 = (s + 1) / vSegs;
             const y0 = vTop - t0 * vH, y1 = vTop - t1 * vH;
             const col = (s === 0 || s === vSegs - 1) ? GOLD : CRIMSON;
-            addBannerQuad([px + 0.08, y0, pz - vW], [px + 0.08, y1, pz - vW], [px + 0.08, y1, pz + vW], [px + 0.08, y0, pz + vW], t0 * 0.72, t1 * 0.72, col);
+            addBannerQuadTo(banner, [px + 0.08, y0, pz - vW], [px + 0.08, y1, pz - vW], [px + 0.08, y1, pz + vW], [px + 0.08, y0, pz + vW], t0 * 0.72, t1 * 0.72, col);
           }
 
-          // Long forked swallowtail crimson/gold war pennon streaming from the pole top into the breeze
           const pY = topY - 0.34, pLen = 2.65, pSegs = 7;
           for (let s = 0; s < pSegs; s++) {
             const u0 = s / pSegs, u1 = (s + 1) / pSegs;
@@ -758,33 +1039,116 @@ export class Props {
             const hh0 = 0.27 * (1 - u0 * 0.52), hh1 = 0.27 * (1 - u1 * 0.52);
             const col = s === 0 || s === pSegs - 1 ? GOLD : CRIMSON;
             if (s < pSegs - 1) {
-              addBannerQuad([x0, pY + hh0, z0], [x1, pY + hh1, z1], [x1, pY - hh1, z1], [x0, pY - hh0, z0], u0, u1, col);
+              addBannerQuadTo(banner, [x0, pY + hh0, z0], [x1, pY + hh1, z1], [x1, pY - hh1, z1], [x0, pY - hh0, z0], u0, u1, col);
             } else {
-              // Twin forked swallowtail tips
-              addBannerQuad([x0, pY + hh0, z0], [x1, pY + hh1 * 0.95, z1], [x1, pY + hh1 * 0.12, z1], [x0, pY + 0.02, z0], u0, u1, col);
-              addBannerQuad([x0, pY - 0.02, z0], [x1, pY - hh1 * 0.12, z1], [x1, pY - hh1 * 0.95, z1], [x0, pY - hh0, z0], u0, u1, col);
+              addBannerQuadTo(banner, [x0, pY + hh0, z0], [x1, pY + hh1 * 0.95, z1], [x1, pY + hh1 * 0.12, z1], [x0, pY + 0.02, z0], u0, u1, col);
+              addBannerQuadTo(banner, [x0, pY - 0.02, z0], [x1, pY - hh1 * 0.12, z1], [x1, pY - hh1 * 0.95, z1], [x0, pY - hh0, z0], u0, u1, col);
             }
           }
         }
+
+        // ---- Shattered Palisade & Broken Banner Rubble ----
+        // Snapped jagged palisade stake stubs embedded along the line
+        for (let i = 0; i < 14; i++) {
+          const lz = -7.4 + i * (14.8 / 13);
+          if (Math.abs(lz) < 0.8) continue;
+          const lx = (rnd() - 0.5) * 0.3;
+          const gy = gh(lx, lz), sh = 0.42 + rnd() * 0.55;
+          cyl(rWood, lx, gy - 0.25 + sh * 0.5, lz, 0.11, 0.15, sh + 0.55, 6, (rnd() - 0.5) * 0.35, 0, -0.25 + (rnd() - 0.5) * 0.35, OAK, 0.88);
+        }
+        // Shattered wooden palisade stakes & splintered cross-beams scattered on the grass
+        for (let q = 0; q < 22; q++) {
+          const lx = (rnd() - 0.5) * 4.8;
+          const lz = (rnd() - 0.5) * 16.2;
+          const len = 1.45 + rnd() * 1.95;
+          const ry = rnd() * 3.14;
+          const gy = gh(lx, lz);
+          cyl(rWood, lx, gy + 0.12, lz, 0.1, 0.14, len, 6, Math.PI / 2 + (rnd() - 0.5) * 0.12, ry, (rnd() - 0.5) * 0.15, q % 3 === 0 ? OAK_PALE : OAK, 0.9);
+          if (q % 2 === 0) {
+            const tx = lx + Math.sin(ry) * (len * 0.5 + 0.22), tz = lz + Math.cos(ry) * (len * 0.5 + 0.22);
+            cone(rWood, tx, gh(tx, tz) + 0.12, tz, 0.11, 0.48, 6, Math.PI / 2, ry, 0, OAK_PALE, 1.04);
+          }
+        }
+        // Shattered banner poles, tumbled cairn stones & torn fallen crimson/gold pennons
+        for (const pz of [-6.2, 6.2]) {
+          for (let k = 0; k < 5; k++) {
+            const a = k * 1.25 + rnd() * 0.4, d = 0.45 + rnd() * 0.85;
+            const rx = 0.15 + Math.cos(a) * d, rz = pz + Math.sin(a) * d;
+            box(rStone, rx, gh(rx, rz) + 0.18, rz, 0.45 + rnd() * 0.35, 0.3 + rnd() * 0.22, 0.4 + rnd() * 0.32, (rnd() - 0.5) * 0.4, rnd() * 3.14, (rnd() - 0.5) * 0.4, STONE_GRANITE, 0.86);
+          }
+          const bx = 1.8, bz = pz + (pz > 0 ? 0.5 : -0.5);
+          cyl(rWood, bx, gh(bx, bz) + 0.11, bz, 0.08, 0.12, 4.4, 7, Math.PI / 2, 1.15, 0.05, OAK, 0.88);
+          // Fallen torn banner cloth resting on the grass
+          const gyB0 = gh(2.1, bz - 0.55) + 0.12, gyB1 = gh(3.9, bz + 0.45) + 0.12;
+          addBannerQuadTo(rBanner, [2.1, gyB0, bz - 0.55], [3.9, gyB1, bz - 0.15], [3.75, gyB1, bz + 0.55], [1.95, gyB0, bz + 0.15], 0.04, 0.1, CRIMSON);
+          addBannerQuadTo(rBanner, [1.85, gyB0 + 0.02, bz - 0.52], [2.18, gyB0 + 0.02, bz - 0.45], [2.05, gyB0 + 0.02, bz + 0.18], [1.75, gyB0 + 0.02, bz + 0.12], 0.02, 0.04, GOLD);
+        }
       }
+
+      emitToGroup(intact, stone, this.bridgeMat, false);
+      emitToGroup(intact, wood, this.woodMat, false);
+      emitToGroup(intact, banner, this.bannerMat, true);
+
+      emitToGroup(rubble, rStone, this.bridgeMat, false);
+      emitToGroup(rubble, rWood, this.woodMat, false);
+      emitToGroup(rubble, rBanner, this.bannerMat, true);
+
+      const tiltA = (lm.id * 2.1 + 0.65) % 6.2832;
+      const entry = {
+        id: lm.id,
+        lm,
+        pivot,
+        intact,
+        rubble,
+        hpFrac: lm.maxHp ? lm.hp / lm.maxHp : 1,
+        collapseT: lm.destroyed ? 1 : 0,
+        collapsed: !!lm.destroyed,
+        shakeT: 0,
+        tiltX: Math.cos(tiltA),
+        tiltZ: Math.sin(tiltA),
+        sinkDist: SINK_MAP[lm.kind] || 7.5,
+      };
+      if (entry.collapsed) {
+        intact.visible = false;
+        rubble.visible = true;
+      }
+      this.landmarks.push(entry);
     }
+  }
 
-    const emitMesh = (buf, mat, withWave = false) => {
-      if (!buf.P.length) return;
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(buf.P, 3));
-      g.setAttribute('normal', new THREE.Float32BufferAttribute(buf.N, 3));
-      g.setAttribute('color', new THREE.Float32BufferAttribute(buf.C, 3));
-      if (withWave) g.setAttribute('aWave', new THREE.Float32BufferAttribute(buf.W, 1));
-      g.setIndex(buf.I);
-      const m = new THREE.Mesh(g, mat);
-      m.castShadow = m.receiveShadow = true;
-      this.scene.add(m);
-      this.landmarks.push(m);
-    };
+  setLandmarkState(id, hpFrac) {
+    const L = this.landmarks.find((e) => e.id === id);
+    if (!L) return;
+    const hp = Math.max(0, Math.min(1, Number(hpFrac) || 0));
+    const prev = L.hpFrac;
+    L.hpFrac = hp;
+    if (hp <= 0 && !L.collapsed) {
+      L.collapsed = true;
+      L.collapseT = 0.001;
+      L.shakeT = 0;
+      L.rubble.visible = true;
+    } else if (hp < 0.7 && hp > 0 && !L.collapsed) {
+      const dmg = (0.7 - hp) / 0.7;
+      L.intact.position.set(0, -dmg * 0.14, 0);
+      L.intact.rotation.set(L.tiltX * dmg * 0.055, (L.id % 2 ? 1 : -1) * dmg * 0.025, L.tiltZ * dmg * 0.055);
+      if (hp < prev) L.shakeT = 0.24;
+    } else if (hp >= 0.7 && !L.collapsed) {
+      L.shakeT = 0;
+      L.intact.position.set(0, 0, 0);
+      L.intact.rotation.set(0, 0, 0);
+    }
+  }
 
-    emitMesh(stone, this.bridgeMat, false);
-    emitMesh(wood, this.woodMat, false);
-    emitMesh(banner, this.bannerMat, true);
+  restoreLandmarks() {
+    for (const L of this.landmarks) {
+      L.hpFrac = 1;
+      L.collapsed = false;
+      L.collapseT = 0;
+      L.shakeT = 0;
+      L.intact.visible = true;
+      L.intact.position.set(0, 0, 0);
+      L.intact.rotation.set(0, 0, 0);
+      L.rubble.visible = false;
+    }
   }
 }
