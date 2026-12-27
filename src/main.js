@@ -388,7 +388,17 @@ async function boot() {
       }
     } catch (e) { console.warn('decodeBattleHash', e); }
   }
-  if (!loadedFromHash) A.scenario(SCENARIOS[+(params.get('s') || 0)] || SCENARIOS[0], true);
+  if (!loadedFromHash) {
+    if (params.has('s')) {
+      A.scenario(SCENARIOS[+params.get('s')] || SCENARIOS[0], true);
+    } else {
+      A.clear();
+      const baseCam = SCENARIOS[0].cam;
+      const c = { ...baseCam, z: baseCam.z + world.riverZ(baseCam.x) };
+      if (innerWidth < innerHeight) c.dist *= 1.32;
+      rig.set(c, true);
+    }
+  }
   if (params.has('time')) sky.set(params.get('time'), true);
   if (params.has('cam')) { const [x, z, yaw, pitch, dist] = params.get('cam').split(',').map(Number); rig.set({ x, z, yaw, pitch, dist }, true); }
 
@@ -471,7 +481,8 @@ async function boot() {
     cpu += (performance.now() - now - cpu) * 0.05; pipe.render();
   };
   window.BM = { S, A, battle, rig, sky, world, crowd, renderer, ui, overlays, terrain, props, fx, get cpu() { return cpu; }, get ema() { return ema; }, backend, get level() { return level; }, frame, frames: () => frames, ground };
-  await say('Lighting the sky'); renderer.setAnimationLoop(frame); const wait = () => (frames > 4 && battle.cur ? ($('#boot').classList.add('gone'), setTimeout(() => $('#boot')?.remove(), 1300), ui.hint('Click to drop 1 unit, hold to stream troops, L for battle line, R for rally banner.', 5), window.READY = true) : setTimeout(wait, 50)); wait();
+  const startEmpty = !loadedFromHash && !params.has('s');
+  await say('Lighting the sky'); renderer.setAnimationLoop(frame); const wait = () => (frames > 4 && battle.cur ? ($('#boot').classList.add('gone'), setTimeout(() => $('#boot')?.remove(), 1300), ui.hint(startEmpty ? 'Empty valley — click to drop 1 unit, hold to stream troops, or pick a preset in Battles.' : 'Click to drop 1 unit, hold to stream troops, L for battle line, R for rally banner.', 5), window.READY = true) : setTimeout(wait, 50)); wait();
 }
 
 function formatDuration(secs) {
