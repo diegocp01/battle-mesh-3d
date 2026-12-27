@@ -1,6 +1,6 @@
 // Tactical HUD overlays: world-space titan/siege HP bars, hover unit inspector,
 // interactive valley minimap, and battle strength timeline sparkline.
-import { FLAG, TEAMS, UNITS, USTRIDE, hpPctOf } from '../shared/units.js';
+import { FACTION_MAX, FLAG, UNITS, USTRIDE, factionInfo, hpPctOf } from '../shared/units.js';
 import { HALF, LIMIT, MASK } from '../shared/world.js';
 import { clamp } from '../shared/noise.js';
 
@@ -301,8 +301,8 @@ export function createOverlays({ uiRoot, world, camera, rig, battle, onFocus }) 
       hudCtx.fillStyle = 'rgba(255, 255, 255, 0.22)';
       hudCtx.fillRect(bx + 0.5, by + 0.5, fw, 1);
 
-      // Subtle 1 px team-colored border
-      hudCtx.strokeStyle = TEAMS[u.team]?.color || '#e6b84f';
+      // Subtle 1 px faction-colored border
+      hudCtx.strokeStyle = factionInfo(u.team, battle?.ffa).color || '#e6b84f';
       hudCtx.globalAlpha = 0.88;
       hudCtx.strokeRect(bx, by, bw, bh);
       hudCtx.globalAlpha = 1;
@@ -356,12 +356,13 @@ export function createOverlays({ uiRoot, world, camera, rig, battle, onFocus }) 
     }
 
     const u = UNITS[info.type];
-    const team = TEAMS[info.team] || TEAMS[0];
+    const ffa = !!battle?.ffa;
+    const team = factionInfo(info.team, ffa);
     const flags = info.flags | 0;
     const rawPct = Number.isFinite(info.hpPct) ? info.hpPct : hpPctOf(flags);
     const hpPct = clamp(Math.round(rawPct), 0, 100);
     const statusBits = flags & STATUS_MASK;
-    const key = `${info.type}|${info.team}|${hpPct}|${statusBits}`;
+    const key = `${ffa ? 1 : 0}|${info.type}|${info.team}|${hpPct}|${statusBits}`;
 
     if (inspector.hidden) inspector.hidden = false;
     if (key === lastInspKey) return;
@@ -423,15 +424,10 @@ export function createOverlays({ uiRoot, world, camera, rig, battle, onFocus }) 
   baseCanvas.height = MAP_SIZE;
   const baseCtx = baseCanvas.getContext('2d');
 
-  // Reusable per-team coordinate buffers for fast zero-GC unit dot batching
+  // Reusable per-faction coordinate buffers for fast zero-GC unit dot batching
   const MAX_DOTS = 3600;
-  const teamBuf = [
-    new Int16Array(MAX_DOTS * 3),
-    new Int16Array(MAX_DOTS * 3),
-    new Int16Array(MAX_DOTS * 3),
-    new Int16Array(MAX_DOTS * 3),
-  ];
-  const teamLen = [0, 0, 0, 0];
+  const teamBuf = Array.from({ length: FACTION_MAX }, () => new Int16Array(MAX_DOTS * 3));
+  const teamLen = new Int32Array(FACTION_MAX);
 
   let lastMapMs = 0;
   let dragging = false;
@@ -601,12 +597,14 @@ export function createOverlays({ uiRoot, world, camera, rig, battle, onFocus }) 
     drawLandmarks(mapCtx);
 
     // 3. Living unit dots from battle.cur (strided for 3000+ units)
+    const ffa = !!battle?.ffa;
+    const nFac = ffa ? FACTION_MAX : 4;
     const cur = battle?.cur;
     if (cur && cur.U && cur.hi > 0) {
       const U = cur.U;
       const hi = cur.hi | 0;
       const stride = hi > 6000 ? 3 : hi > 3000 ? 2 : 1;
-      teamLen[0] = teamLen[1] = teamLen[2] = teamLen[3] = 0;
+      teamLen.fill(0);
 
       for (let i = 0; i < hi; i += stride) {
         const o = i * USTRIDE;
@@ -615,7 +613,7 @@ export function createOverlays({ uiRoot, world, camera, rig, battle, onFocus }) 
         const f = U[o + 8] | 0;
         if (f & FLAG.DEAD) continue;
         const tm = U[o + 7] | 0;
-        if (tm < 0 || tm > 3) continue;
+        if (tm < 0 || tm >= FACTION_MAX) continue;
         const x = U[o];
         const z = U[o + 2];
         if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
@@ -632,10 +630,10 @@ export function createOverlays({ uiRoot, world, camera, rig, battle, onFocus }) 
         teamLen[tm] = n + 1;
       }
 
-      for (let tm = 0; tm < 4; tm++) {
+      for (let tm = 0; tm < FACTION_MAX; tm++) {
         const len = teamLen[tm];
         if (!len) continue;
-        mapCtx.fillStyle = TEAMS[tm].color;
+        mapCtx.fillStyle = factionInfo(tm, ffa).color;
         const buf = teamBuf[tm];
         for (let i = 0, k = 0; i < len; i++, k += 3) {
           const sz = buf[k + 2];
@@ -648,9 +646,10 @@ export function createOverlays({ uiRoot, world, camera, rig, battle, onFocus }) 
     // 4. Active faction Rally Flags (small bright white-rimmed diamonds)
     const rallies = battle?.stats?.rallies;
     if (rallies && rallies.length >= 8) {
+      const rCount = Math.min(nFac, rallies.length >> 1);
       mapCtx.lineWidth = 1.4;
       mapCtx.strokeStyle = '#ffffff';
-      for (let tm = 0; tm < 4; tm++) {
+      for (let tm = 0; tm < rCount; tm++) {
         const rx = rallies[tm * 2];
         const rz = rallies[tm * 2 + 1];
         if (!Number.isFinite(rx) || !Number.isFinite(rz)) continue;
@@ -658,7 +657,7 @@ export function createOverlays({ uiRoot, world, camera, rig, battle, onFocus }) 
         const py = worldToMapY(rz);
         if (px < -6 || px > MAP_SIZE + 6 || py < -6 || py > MAP_SIZE + 6) continue;
         const d = 4.4;
-        mapCtx.fillStyle = TEAMS[tm].color;
+        mapCtx.fillStyle = factionInfo(tm, ffa).color;
         mapCtx.beginPath();
         mapCtx.moveTo(px, py - d);
         mapCtx.lineTo(px + d, py);
@@ -791,7 +790,7 @@ export function createOverlays({ uiRoot, world, camera, rig, battle, onFocus }) 
 }
 
 // ---- 4. Battle Strength Timeline Sparkline ----
-export function renderSparklineSvg(history) {
+export function renderSparklineSvg(history, ffa = false) {
   if (!Array.isArray(history) || history.length < 2) return '';
 
   // Downsample long histories gently while preserving endpoints
@@ -802,15 +801,20 @@ export function renderSparklineSvg(history) {
     for (let i = 0; i < 96; i++) samples.push(history[Math.round((i / 95) * last)]);
   }
 
-  const active = [false, false, false, false];
+  let nFac = 4;
+  for (let i = 0; i < samples.length; i++) {
+    const c = samples[i]?.c;
+    if (c && c.length > nFac) nFac = Math.min(FACTION_MAX, c.length);
+  }
+  const active = new Uint8Array(nFac);
   let maxCount = 0;
   for (let i = 0; i < samples.length; i++) {
     const c = samples[i]?.c;
     if (!c) continue;
-    for (let tm = 0; tm < 4; tm++) {
+    for (let tm = 0; tm < nFac && tm < c.length; tm++) {
       const v = c[tm];
       if (Number.isFinite(v) && v > 0) {
-        active[tm] = true;
+        active[tm] = 1;
         if (v > maxCount) maxCount = v;
       }
     }
@@ -842,9 +846,9 @@ export function renderSparklineSvg(history) {
   const xFirst = xs[0].toFixed(1);
   const xLast = xs[samples.length - 1].toFixed(1);
 
-  for (let tm = 0; tm < 4; tm++) {
+  for (let tm = 0; tm < nFac; tm++) {
     if (!active[tm]) continue;
-    const col = TEAMS[tm].color;
+    const col = factionInfo(tm, ffa).color;
     const pts = new Array(samples.length);
     for (let i = 0; i < samples.length; i++) {
       const raw = samples[i]?.c?.[tm];

@@ -6,7 +6,7 @@ import {
   positionViewDirection, positionWorld, pow, saturate, sin, smoothstep, texture, uniform, uv,
   varying, vec2, vec3, vec4,
 } from 'three/tsl';
-import { EV, PK, PSTRIDE, T, TEAMS, UNITS } from '../shared/units.js';
+import { EV, PK, PSTRIDE, T, PALETTE_COLORS, UNITS, colorIdxOf } from '../shared/units.js';
 
 const CAP = 24576, CAP_DEB = 600, LIGHT_COUNT = 6, R = Math.random, TAU = 6.2832;
 
@@ -244,7 +244,8 @@ export class Fx {
     }
     this.flash = this.lights[0].light;
     this.fireHeat = 0;
-    this.teamC = TEAMS.map((t) => new THREE.Color(t.color));
+    this.ffa = false;
+    this.teamC = PALETTE_COLORS.map((c) => new THREE.Color(c));
 
     // Physical 3D ballistic battle debris: battered curved shields/armor plates & jagged wood/stone chunks
     const shieldDebrisGeo = () => {
@@ -508,7 +509,7 @@ export class Fx {
     if (isShield) {
       const sc = (0.88 + R() * 0.26) * scale;
       pool.sx[i] = sc; pool.sy[i] = sc; pool.sz[i] = sc;
-      const tc = this.teamC[(team | 0) & 3] || this.teamC[0];
+      const tc = this.teamC[colorIdxOf(team, this.ffa)] || this.teamC[0];
       const v = 0.84 + R() * 0.22;
       this._col.setRGB(tc.r * v, tc.g * v, tc.b * v);
     } else if (kind === 2) {
@@ -826,7 +827,7 @@ export class Fx {
     } else if (t === EV.CAST) {
       for (let q = 0; q < 30; q++) { const k = R() * TAU; this.emit(x, y, z, Math.cos(k) * 7, R() * 5, Math.sin(k) * 7, 0.6, 0.6, 1.6, 3, 1, 0.2, 0.05, 0); }
     } else if (t === EV.RISE) {
-      if (c === 1) { const tc = this.teamC[b]; for (let q = this.n(x, y, z, 9); q > 0; q--) this.emit(x + (R() - 0.5) * 0.8, y + R(), z + (R() - 0.5) * 0.8, 0, 2 + R() * 3, 0, 0.5 + R() * 0.4, tc.r * 2.2, tc.g * 2.2, tc.b * 2.2, 1, 0.07, 0.02, 0, 1); }
+      if (c === 1) { const tc = this.teamC[colorIdxOf(b, this.ffa)] || this.teamC[0]; for (let q = this.n(x, y, z, 9); q > 0; q--) this.emit(x + (R() - 0.5) * 0.8, y + R(), z + (R() - 0.5) * 0.8, 0, 2 + R() * 3, 0, 0.5 + R() * 0.4, tc.r * 2.2, tc.g * 2.2, tc.b * 2.2, 1, 0.07, 0.02, 0, 1); }
       else for (let q = this.n(x, y, z, 14); q > 0; q--) this.emit(x + (R() - 0.5), y + 0.2, z + (R() - 0.5), (R() - 0.5), 0.6 + R(), (R() - 0.5), 1.4, 0.16, 0.42, 0.07, 0.45, 0.3, 1.2, 0.2);
     }
   }

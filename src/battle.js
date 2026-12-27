@@ -1,23 +1,24 @@
 // Owns the simulation worker, interpolates its snapshots and feeds the crowd renderer.
 import SimWorker from './sim/worker.js?worker&inline';
 import { createHost } from './sim/worker.js';
-import { CLIP, ESTRIDE, EV, FLAG, MAX_UNITS, T, UNIT_COUNT, UNITS, USTRIDE, hpPctOf } from './shared/units.js';
+import { CLIP, ESTRIDE, EV, FACTION_MAX, FLAG, MAX_UNITS, T, UNIT_COUNT, UNITS, USTRIDE, colorIdxOf, hpPctOf } from './shared/units.js';
 import { FRAMES, looping, rowOf } from './render/crowd.js';
 
 const CORPSES = 3500, BLEND = 0.16;
-const emptyStats = () => ({
-  count: [0, 0, 0, 0],
-  kills: [0, 0, 0, 0],
-  byType: new Int32Array(4 * UNIT_COUNT),
-  undead: [0, 0, 0, 0],
-  killsByType: new Int32Array(4 * UNIT_COUNT),
-  fireKills: new Int32Array(4),
-  blastKills: new Int32Array(4),
-  rallies: new Float32Array(8).fill(NaN),
+const emptyStats = (ffa = false) => ({
+  ffa,
+  count: new Int32Array(FACTION_MAX),
+  kills: new Int32Array(FACTION_MAX),
+  byType: new Int32Array(FACTION_MAX * UNIT_COUNT),
+  undead: new Int32Array(FACTION_MAX),
+  killsByType: new Int32Array(FACTION_MAX * UNIT_COUNT),
+  fireKills: new Int32Array(FACTION_MAX),
+  blastKills: new Int32Array(FACTION_MAX),
+  rallies: new Float32Array(FACTION_MAX * 2).fill(NaN),
 });
 export class Battle {
   constructor(world, crowd, fx, terrain, props, seed) {
-    Object.assign(this, { world, crowd, fx, terrain, props }); this.speed = 1; this.paused = false; this.time = 0; this.prev = this.cur = null; this.queue = []; this.flight = false; this.pool = []; this.seq = 0; this.onEvent = () => {}; this.simMs = 0; this.fighting = false; this.bloodDirty = false; this.stats = emptyStats(); this.injuredBig = [];
+    Object.assign(this, { world, crowd, fx, terrain, props }); this.speed = 1; this.paused = false; this.time = 0; this.prev = this.cur = null; this.queue = []; this.flight = false; this.pool = []; this.seq = 0; this.onEvent = () => {}; this.simMs = 0; this.fighting = false; this.ffa = false; this.bloodDirty = false; this.stats = emptyStats(false); this.injuredBig = [];
     const n = MAX_UNITS; this.uid = new Int32Array(n).fill(-1); this.clip = new Int16Array(n); this.rowA = new Float32Array(n); this.rowB = new Float32Array(n); this.bt = new Float32Array(n); this.born = new Float32Array(n); this.char = new Float32Array(n); this.flashV = new Float32Array(n);
     this.cp = new Float32Array(CORPSES * 12); this.cn = 0; this.heat = new Float32Array(32 * 32); this.trampleT = 0;
     const recv = (m) => { this.flight = false; if (m.seq < this.minSeq) { return; } this.simMs += (m.ms - this.simMs) * 0.1; this.queue.push(m); };
@@ -28,10 +29,15 @@ export class Battle {
   inline(recv, seed) { const h = createHost((m) => queueMicrotask(() => recv(m))); this.post = h; this.mode = 'inline'; this.flight = false; if (seed !== undefined) h({ m: 'init', seed }); }
   cmd(c) {
     this.post({ m: 'cmd', c });
-    if (c.c === 'reset' || c.c === 'clear' || c.c === 'world' || c.c === 'load') {
+    if (c.c === 'mode') {
+      this.ffa = !!c.ffa;
+      this.fx.ffa = this.ffa;
+      if (this.stats) this.stats.ffa = this.ffa;
+    } else if (c.c === 'reset' || c.c === 'clear' || c.c === 'world' || c.c === 'load') {
+      if (c.c === 'load' && typeof c.ffa === 'boolean') { this.ffa = c.ffa; this.fx.ffa = this.ffa; }
       this.cn = 0; this.queue.length = 0; this.minSeq = this.seq + 1;
       if (c.c !== 'load') this.fighting = false;
-      this.stats = emptyStats(); this.world.blood.fill(0); this.bloodDirty = true;
+      this.stats = emptyStats(this.ffa); this.world.blood.fill(0); this.bloodDirty = true;
       this.world.restoreLandmarks(); this.injuredBig.length = 0;
       if (c.c !== 'world') {
         this.props.restoreLandmarks?.();
@@ -52,7 +58,7 @@ export class Battle {
   }
   take() {
     const s = this.queue.shift(); if (this.prev && this.prev !== this.cur) this.pool.push(this.prev); this.prev = this.cur || s; this.cur = s; if (this.prev === s) this.time = s.time; if (this.pool.length > 3) this.pool.length = 3;
-    if (this.time > s.time + 0.5 || this.time < s.time - 1) this.time = Math.max(0, s.time - 0.033); this.stats = s; this.fighting = s.fighting;
+    if (this.time > s.time + 0.5 || this.time < s.time - 1) this.time = Math.max(0, s.time - 0.033); this.stats = s; this.fighting = s.fighting; if (typeof s.ffa === 'boolean') { this.ffa = s.ffa; this.fx.ffa = s.ffa; }
     for (let q = 0; q < 1024; q++) this.heat[q] *= 0.93;
     const E = s.E; for (let o = 0; o < E.length; o += ESTRIDE) {
       const t = E[o];
@@ -73,6 +79,7 @@ export class Battle {
         const stack = near > 0 ? Math.min(0.18, 0.05 + (near - 1) * 0.045) : 0;
         const k = (this.cn++ % CORPSES) * 12;
         for (let i = 0; i < 10; i++) this.cp[k + i] = E[o + 1 + i];
+        this.cp[k + 5] = colorIdxOf(E[o + 6], this.ffa);
         this.cp[k + 1] = (g >= 0 ? g : E[o + 2]) + stack;
         this.cp[k + 7] = slopePitch + (near > 0 ? ((near & 1) ? 0.04 : -0.04) : 0);
         this.cp[k + 8] = slopeRoll + (near > 0 ? ((near & 2) ? 0.05 : -0.05) : 0);
@@ -177,7 +184,7 @@ export class Battle {
         }
       }
       const age = now - this.born[i], sc = age < 0.3 && age >= 0 ? 0.35 + 0.65 * Math.sin(Math.min(1, age / 0.3) * 1.9) / 0.9463 : 1; const seed = (id * 0.61803) % 1;
-      crowd.add(t, x, y, z, yaw, row, this.rowB[i], bl < 0 ? 1 : bl, sc * (t === T.LEGION || t === T.ARCHER ? 0.96 + seed * 0.08 : 0.92 + seed * 0.16), pitch, roll, U[o + 7], seed, f & 1, this.char[i], this.flashV[i], f & 64 ? 0.8 : f & 1 ? 0.7 : 0, 14, f & FLAG.BUFF ? 1 : 0);
+      crowd.add(t, x, y, z, yaw, row, this.rowB[i], bl < 0 ? 1 : bl, sc * (t === T.LEGION || t === T.ARCHER ? 0.96 + seed * 0.08 : 0.92 + seed * 0.16), pitch, roll, colorIdxOf(U[o + 7], this.ffa), seed, f & 1, this.char[i], this.flashV[i], f & 64 ? 0.8 : f & 1 ? 0.7 : 0, 14, f & FLAG.BUFF ? 1 : 0);
       if (this.follow === id) this.focusUnit = { x, y, z, yaw, t };
       if (doTr && (i + (now * 4 | 0)) % 4 === 0 && t !== T.ANT && y - 0.6 < this.world.h(x, z) && same && Math.abs(U[o] - V[o]) + Math.abs(U[o + 2] - V[o + 2]) > 0.02) { const mi = ((z + 256) | 0) * 512 + ((x + 256) | 0), r = UNITS[t].r > 1 ? 2 : UNITS[t].r > 0.6 ? 1 : 0; for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) { const q = (mi + b * 512 + a) * 4 + 1; if (q > 0 && q < M.length) M[q] = Math.min(215, M[q] + (r ? 12 : 9)); } tr++; }
     }

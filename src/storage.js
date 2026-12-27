@@ -1,5 +1,5 @@
 // Pure LocalStorage battle persistence & compact URL-safe shareable battle hash codec.
-import { TEAMS, UNIT_COUNT } from './shared/units.js';
+import { FACTION_MAX, UNIT_COUNT } from './shared/units.js';
 import { LIMIT } from './shared/world.js';
 
 const STORAGE_KEY = 'battle-mesh-saves-v1';
@@ -7,8 +7,9 @@ const HASH_PREFIX = '#battle=';
 const MAX_SAVES = 12;
 const MAX_SAVE_UNITS = 4000;
 const MAX_HASH_UNITS = 600;
-const HASH_VERSION = 1;
-const TEAM_COUNT = TEAMS.length;
+const HASH_VERSION_V1 = 1;
+const HASH_VERSION = 2;
+const TEAM_COUNT = FACTION_MAX;
 const TIME_PRESETS = ['Noon', 'Dawn', 'Dusk', 'Night'];
 const TAU = Math.PI * 2;
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -120,12 +121,13 @@ function normalizeRallies(rawRallies) {
   const out = Array(TEAM_COUNT).fill(null);
   if (!rawRallies) return out;
 
-  // Accept flat Float32Array / number[8] layout: [x0, z0, x1, z1, x2, z2, x3, z3]
+  // Accept flat Float32Array / number[8 or 30] layout
   if (
     ArrayBuffer.isView(rawRallies) ||
-    (Array.isArray(rawRallies) && rawRallies.length === TEAM_COUNT * 2 && rawRallies.every((v) => v === null || typeof v === 'number'))
+    (Array.isArray(rawRallies) && (rawRallies.length === TEAM_COUNT * 2 || rawRallies.length === 8) && rawRallies.every((v) => v === null || typeof v === 'number'))
   ) {
-    for (let t = 0; t < TEAM_COUNT; t++) {
+    const n = Math.min(TEAM_COUNT, rawRallies.length >> 1);
+    for (let t = 0; t < n; t++) {
       const rx = rawRallies[t * 2];
       const rz = rawRallies[t * 2 + 1];
       if (rx === null || rz === null || rx === undefined || rz === undefined) continue;
@@ -199,6 +201,7 @@ function sanitizeRecord(raw) {
     savedAt,
     seed: normalizeSeed(raw.seed),
     time: normalizeTime(raw.time),
+    ffa: !!raw.ffa,
     unitCount: units.length,
     units,
     rallies,
@@ -238,6 +241,7 @@ export function saveBattle(name, state = {}) {
     savedAt,
     seed: normalizeSeed(state?.seed),
     time: normalizeTime(state?.time),
+    ffa: !!state?.ffa,
     unitCount: units.length,
     units,
     rallies,
@@ -320,6 +324,7 @@ function decodeYawByte(b) {
 export function encodeBattleHash(state = {}) {
   const seed = normalizeSeed(state?.seed);
   const time = normalizeTime(state?.time);
+  const ffa = !!state?.ffa;
   const rallies = normalizeRallies(state?.rallies);
   const units = sampleUnits(state?.units, MAX_HASH_UNITS);
 
@@ -335,7 +340,7 @@ export function encodeBattleHash(state = {}) {
     }
   }
 
-  const headerSize = 1 + 4 + 1 + (customTimeBytes ? 1 + customTimeBytes.length : 0) + 1 + rallyCount * 4 + 2;
+  const headerSize = 1 + 1 + 4 + 1 + (customTimeBytes ? 1 + customTimeBytes.length : 0) + 2 + rallyCount * 4 + 2;
   const totalBytes = headerSize + units.length * 6;
   const buf = new ArrayBuffer(totalBytes);
   const view = new DataView(buf);
@@ -343,6 +348,7 @@ export function encodeBattleHash(state = {}) {
 
   let o = 0;
   view.setUint8(o++, HASH_VERSION);
+  view.setUint8(o++, ffa ? 1 : 0);
   view.setInt32(o, seed, true); o += 4;
   if (timeIdx >= 0) {
     view.setUint8(o++, timeIdx);
@@ -353,7 +359,7 @@ export function encodeBattleHash(state = {}) {
     o += customTimeBytes.length;
   }
 
-  view.setUint8(o++, rallyMask);
+  view.setUint16(o, rallyMask, true); o += 2;
   for (let t = 0; t < TEAM_COUNT; t++) {
     const r = rallies[t];
     if (!r) continue;
@@ -364,7 +370,7 @@ export function encodeBattleHash(state = {}) {
   view.setUint16(o, units.length, true); o += 2;
   for (let i = 0; i < units.length; i++) {
     const [type, team, x, z, yaw] = units[i];
-    view.setUint8(o++, ((type & 0x3f) << 2) | (team & 3));
+    view.setUint8(o++, ((type & 0x0f) << 4) | (team & 0x0f));
     view.setInt16(o, Math.round(x * 10), true); o += 2;
     view.setInt16(o, Math.round(z * 10), true); o += 2;
     view.setUint8(o++, encodeYawByte(yaw));
@@ -397,8 +403,16 @@ export function decodeBattleHash(hash) {
     let o = 0;
 
     const version = view.getUint8(o++);
-    if (version !== HASH_VERSION) return null;
+    if (version !== HASH_VERSION && version !== HASH_VERSION_V1) return null;
 
+    const isV2 = version === HASH_VERSION;
+    let ffa = false;
+    if (isV2) {
+      if (o >= bytes.length) return null;
+      ffa = !!(view.getUint8(o++) & 1);
+    }
+
+    if (o + 5 > bytes.length) return null;
     const seed = view.getInt32(o, true); o += 4;
     const timeTag = view.getUint8(o++);
     let time;
@@ -414,12 +428,20 @@ export function decodeBattleHash(hash) {
       return null;
     }
 
-    if (o >= bytes.length) return null;
-    const rallyMask = view.getUint8(o++);
-    if (rallyMask & ~0x0f) return null;
+    let rallyMask = 0;
+    const maxR = isV2 ? TEAM_COUNT : 4;
+    if (isV2) {
+      if (o + 2 > bytes.length) return null;
+      rallyMask = view.getUint16(o, true); o += 2;
+      if (rallyMask & ~((1 << TEAM_COUNT) - 1)) return null;
+    } else {
+      if (o >= bytes.length) return null;
+      rallyMask = view.getUint8(o++);
+      if (rallyMask & ~0x0f) return null;
+    }
 
     const rallies = Array(TEAM_COUNT).fill(null);
-    for (let t = 0; t < TEAM_COUNT; t++) {
+    for (let t = 0; t < maxR; t++) {
       if (!(rallyMask & (1 << t))) continue;
       if (o + 4 > bytes.length) return null;
       const rx = q1(clampCoord(view.getInt16(o, true) / 10)); o += 2;
@@ -434,8 +456,8 @@ export function decodeBattleHash(hash) {
     const units = new Array(unitCount);
     for (let i = 0; i < unitCount; i++) {
       const meta = view.getUint8(o++);
-      const type = (meta >> 2) & 0x3f;
-      const team = meta & 3;
+      const type = isV2 ? ((meta >> 4) & 0x0f) : ((meta >> 2) & 0x3f);
+      const team = isV2 ? (meta & 0x0f) : (meta & 3);
       if (type >= UNIT_COUNT || team >= TEAM_COUNT) return null;
       const x = q1(clampCoord(view.getInt16(o, true) / 10)); o += 2;
       const z = q1(clampCoord(view.getInt16(o, true) / 10)); o += 2;
@@ -443,7 +465,7 @@ export function decodeBattleHash(hash) {
       units[i] = [type, team, x, z, yaw];
     }
 
-    return { seed, time, rallies, units };
+    return { seed, time, ffa, rallies, units };
   } catch {
     return null;
   }

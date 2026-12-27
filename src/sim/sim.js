@@ -2,7 +2,7 @@
 // Everything is structure-of-arrays; neighbour queries go through counting-sort grids and long-range
 // navigation through one Dijkstra flow field per faction.
 import { World, LIMIT } from '../shared/world.js';
-import { UNITS, UNIT_COUNT, T, CLIP, FLAG, EV, PK, ESTRIDE, USTRIDE, PSTRIDE, MAX_UNITS as CAP } from '../shared/units.js';
+import { UNITS, UNIT_COUNT, FACTION_MAX, T, CLIP, FLAG, EV, PK, ESTRIDE, USTRIDE, PSTRIDE, MAX_UNITS as CAP } from '../shared/units.js';
 import { mulberry, clamp, hash2 } from '../shared/noise.js';
 
 const F = () => new Float32Array(CAP), I = () => new Int32Array(CAP), B = () => new Uint8Array(CAP);
@@ -10,17 +10,17 @@ const G = 9.81, PI2 = Math.PI * 2, TAU_WRAP = (a) => { while (a > Math.PI) a -= 
 // metres travelled per animation loop
 const STRIDE_W = [1.5, 1.5, 2.6, 3.6, 0.42, 1.5, 1.3, 1.9, 6.4, 1.1, 4.4, 1.4, 2.8, 2.4, 1.5];
 const STRIDE_R = [2.5, 2.5, 5.2, 6.4, 0.55, 2.0, 2.6, 3.4, 8.2, 1.6, 6, 2.4, 3.6, 3.2, 2.5];
-const EMPTY = 0, ALIVE = 1, DYING = 2;
+const EMPTY = 0, ALIVE = 1, DYING = 2, NO_TEAM = 255, FACTION_MASK = (1 << FACTION_MAX) - 1;
 const HUMAN = new Uint8Array(UNIT_COUNT); HUMAN[T.LEGION] = HUMAN[T.ARCHER] = HUMAN[T.ZOMBIE] = HUMAN[T.WIZARD] = HUMAN[T.BANNER] = 1;
 const QUAD = new Uint8Array(UNIT_COUNT); QUAD[T.CAVALRY] = QUAD[T.ELEPHANT] = QUAD[T.ANT] = QUAD[T.SPIDER] = QUAD[T.WOLF] = QUAD[T.GORILLA] = QUAD[T.DRAGON] = QUAD[T.CATAPULT] = QUAD[T.BALLISTA] = 1;
 
 export function createSim(seed = 7) {
   const w = new World(seed);
   let rnd = mulberry(99);
-  let time = 0, tick = 0, hi = 0, uid = 1, fighting = false, alive = 0;
+  let time = 0, tick = 0, hi = 0, uid = 1, fighting = false, alive = 0, ffa = false, flowCursor = 0;
 
   const X = F(), Y = F(), Z = F(), VX = F(), VY = F(), VZ = F(), DX = F(), DZ = F(), YAW = F(), PITCH = F(), ROLL = F(), WP = F(), WR = F();
-  const TYPE = B(), TEAM = B(), STATE = B(), UND = B(), AIR = B(), BNC = B(), ACT = B(), DONE = B(), GUARD = B(), BROKE = B(), CLIPN = B(), AMMO = B(), LASTK = B();
+  const TYPE = B(), TEAM = B(), ORIG_TEAM = B(), STATE = B(), UND = B(), AIR = B(), BNC = B(), ACT = B(), DONE = B(), GUARD = B(), BROKE = B(), CLIPN = B(), AMMO = B(), LASTK = B();
   const HP = F(), MHP = F(), CD = F(), CD2 = F(), ACTT = F(), ACTD = F(), PHASE = F(), MOR = F(), FLEET = F(), BURN = F(), VENOM = F(), WEBT = F(), STUN = F(), HITF = F(), ALT = F(), MT = F(), INF = F(), WARD = F(), BUFF = F();
   const TGT = I(), SQ = I(), CLUNG = I(), CLN = I(), UID = I(), STROKE = I(), MODE = B(), INFT = B(), IT = B();
   const HX = F(), HZ = F(), OX = F(), OY = F(), OZ = F(), SX = F(), SZ = F(), BORN = F();
@@ -34,16 +34,16 @@ export function createSim(seed = 7) {
     const o = evN++ * ESTRIDE;
     ev[o] = t; ev[o + 1] = a; ev[o + 2] = b; ev[o + 3] = c; ev[o + 4] = d; ev[o + 5] = e; ev[o + 6] = f; ev[o + 7] = g; ev[o + 8] = h; ev[o + 9] = i; ev[o + 10] = j;
   };
-  const count = new Int32Array(4), kills = new Int32Array(4), byType = new Int32Array(4 * UNIT_COUNT), undead = new Int32Array(4);
-  const killsByType = new Int32Array(4 * UNIT_COUNT), fireKills = new Int32Array(4), blastKills = new Int32Array(4);
-  const rallies = new Float32Array(8).fill(NaN);
+  const count = new Int32Array(FACTION_MAX), kills = new Int32Array(FACTION_MAX), byType = new Int32Array(FACTION_MAX * UNIT_COUNT), undead = new Int32Array(FACTION_MAX);
+  const killsByType = new Int32Array(FACTION_MAX * UNIT_COUNT), fireKills = new Int32Array(FACTION_MAX), blastKills = new Int32Array(FACTION_MAX);
+  const rallies = new Float32Array(FACTION_MAX * 2).fill(NaN);
 
   // ---- grids ----
   const mkGrid = (cell) => { const n = Math.ceil(400 / cell); return { cell, n, start: new Int32Array(n * n + 1), items: I(), fill: new Int32Array(n * n + 1), key: I() }; };
   const gi = (g, v) => { const k = ((v + 200) / g.cell) | 0; return k < 0 ? 0 : k >= g.n ? g.n - 1 : k; };
   const small = mkGrid(2), big = mkGrid(8), coarse = mkGrid(12.5);
-  const mask = new Uint8Array(coarse.n * coarse.n);           // ground-presence bit per faction
-  const dens = [0, 1, 2, 3].map(() => new Float32Array(coarse.n * coarse.n));
+  const mask = new Uint16Array(coarse.n * coarse.n);          // ground-presence bit per faction (up to 15)
+  const dens = Array.from({ length: FACTION_MAX }, () => new Float32Array(coarse.n * coarse.n));
   let flyers = [], bigs = [], wards = [];
 
   function buildGrid(g, pred) {
@@ -75,7 +75,7 @@ export function createSim(seed = 7) {
   }
 
   // ---- flow fields ----
-  const FG = 128, FC = 400 / FG, cost = new Uint8Array(FG * FG), fields = [0, 1, 2, 3].map(() => new Int32Array(FG * FG).fill(1e6)), fieldOk = [0, 0, 0, 0];
+  const FG = 128, FC = 400 / FG, cost = new Uint8Array(FG * FG), fields = Array.from({ length: FACTION_MAX }, () => new Int32Array(FG * FG).fill(1e6)), fieldOk = new Uint8Array(FACTION_MAX);
   let costDirty = true;
   function buildCost() {
     costDirty = false;
@@ -142,7 +142,7 @@ export function createSim(seed = 7) {
   function enemyNear(x, z, team, R, air = false) {
     let best = -1, bd = R * R;
     const { n, start, items, cell } = small, ci = gi(small, x), cj = gi(small, z), kmax = Math.min(5, Math.ceil(R / cell));
-    const cc = gi(coarse, z) * coarse.n + gi(coarse, x), foe = ~(1 << team) & 15;
+    const cc = gi(coarse, z) * coarse.n + gi(coarse, x), foe = ~(1 << team) & FACTION_MASK;
     // cheap reject: any enemy bit in the surrounding coarse cells?
     let any = 0;
     { const a = cc % coarse.n, b = (cc / coarse.n) | 0; for (let q = Math.max(0, b - 1); q <= Math.min(coarse.n - 1, b + 1); q++) for (let p = Math.max(0, a - 1); p <= Math.min(coarse.n - 1, a + 1); p++) any |= mask[q * coarse.n + p]; }
@@ -200,14 +200,16 @@ export function createSim(seed = 7) {
   }
 
   // ---- lifecycle ----
-  function spawn(type, team, x, z, yaw, stroke, undeadF = 0) {
+  function spawn(type, team, x, z, yaw, stroke, undeadF = 0, origTeam = team) {
     if (alive >= CAP - 200) return -1;
     let i = free.length ? free.pop() : hi < CAP ? hi++ : -1;
     if (i < 0) return -1;
     const u = UNITS[type];
+    const effTeam = ffa ? (undeadF ? T.ZOMBIE : type) : clamp(team | 0, 0, 3);
+    const baseTeam = origTeam >= 0 && origTeam < 4 ? (origTeam | 0) : (type & 3);
     for (const A of [VX, VY, VZ, DX, DZ, PITCH, ROLL, WP, WR, ACTT, FLEET, BURN, VENOM, WEBT, STUN, HITF, ALT, MT, INF, WARD, BUFF, HX, HZ, CLN, AIR, BNC, ACT, DONE, GUARD, BROKE, MODE, INFT, LASTK]) A[i] = 0;
     X[i] = clamp(x, -LIMIT, LIMIT); Z[i] = clamp(z, -LIMIT, LIMIT); Y[i] = w.ground(X[i], Z[i]); YAW[i] = yaw;
-    TYPE[i] = type; TEAM[i] = team; STATE[i] = ALIVE; UND[i] = undeadF || (type === T.ZOMBIE ? 1 : 0); HP[i] = MHP[i] = u.hp * (0.92 + rnd() * 0.16);
+    TYPE[i] = type; TEAM[i] = effTeam; ORIG_TEAM[i] = baseTeam; STATE[i] = ALIVE; UND[i] = undeadF || (type === T.ZOMBIE ? 1 : 0); HP[i] = MHP[i] = u.hp * (0.92 + rnd() * 0.16);
     CD[i] = rnd() * u.cd; CD2[i] = type === T.BANNER ? 0.1 : rnd() * 3; PHASE[i] = rnd() * 10; MOR[i] = u.morale; TGT[i] = -1; SQ[i] = -1; CLUNG[i] = -1; UID[i] = uid++; STROKE[i] = stroke; CLIPN[i] = CLIP.IDLE; AMMO[i] = 1; BORN[i] = time;
     alive++;
     return i;
@@ -374,7 +376,7 @@ export function createSim(seed = 7) {
   let pn = 0;
   function shoot(kind, i, x, y, z, vx, vy, vz, dmg) {
     if (pn >= PCAP) return;
-    const p = pn++; PX[p] = x; PY[p] = y; PZ[p] = z; PVX[p] = vx; PVY[p] = vy; PVZ[p] = vz; PKD[p] = kind; PT[p] = i >= 0 ? TEAM[i] : 9; PP[p] = 0; PS[p] = i; PU[p] = i >= 0 ? UID[i] : 0; PHIT[p] = -1; PD[p] = dmg; PL[p] = 0;
+    const p = pn++; PX[p] = x; PY[p] = y; PZ[p] = z; PVX[p] = vx; PVY[p] = vy; PVZ[p] = vz; PKD[p] = kind; PT[p] = i >= 0 ? TEAM[i] : NO_TEAM; PP[p] = 0; PS[p] = i; PU[p] = i >= 0 ? UID[i] : 0; PHIT[p] = -1; PD[p] = dmg; PL[p] = 0;
     emit(EV.SHOOT, x, y, z, kind, vx, vy, vz);
   }
   const PG = [G, G, G, G, 2.2, 5, 0, 11.5, 3.2];
@@ -453,7 +455,7 @@ export function createSim(seed = 7) {
           else if (k === PK.BOULDER) { blast(x, yy, z, 3.2, PD[p], src, PT[p], 3, 8, 6); emit(EV.BLAST, x, yy, z, 3.2, 2); toppleTrees(x, z, 3.2, x, z); damageLandmarks(x, z, 4.5, 150, x - dx, z - dz); }
           else if (k === PK.FIREBALL) { blast(x, yy, z, 4.0, PD[p], src, PT[p], 2, 6, 5, 0.15); emit(EV.BLAST, x, yy, z, 4, 0); damageLandmarks(x, z, 4.5, 95, x, z); }
           else if (k === PK.WEB) { if (hit >= 0) { const u = UNITS[TYPE[hit]]; WEBT[hit] = Math.max(WEBT[hit], u.mass > 20 ? 3.5 : 4.5); VX[hit] *= 0.2; VZ[hit] *= 0.2; damage(hit, 3, src, 1, dx, dz); } emit(EV.BLAST, x, yy, z, 1, 4); }
-          else if (k === PK.METEOR) { emit(EV.BLAST, x, yy, z, 13, 3); toppleTrees(x, z, 12, x, z); damageLandmarks(x, z, 15, 950, x, z); blast(x, yy, z, 13, 520, -1, 9, 2, 15, 13, 1); w.edit({ k: 'crater', x, z, r: 11, s: 1 }); costDirty = true; }
+          else if (k === PK.METEOR) { emit(EV.BLAST, x, yy, z, 13, 3); toppleTrees(x, z, 12, x, z); damageLandmarks(x, z, 15, 950, x, z); blast(x, yy, z, 13, 520, -1, NO_TEAM, 2, 15, 13, 1); w.edit({ k: 'crater', x, z, r: 11, s: 1 }); costDirty = true; }
           else if (k === PK.PITCH) { toppleTrees(x, z, 4.5, x, z); damageLandmarks(x, z, 7.5, 220, x, z); blast(x, yy, z, 5.8, PD[p], src, PT[p], 2, 10, 8, 0.18); emit(EV.BLAST, x, yy, z, 5.8, 0); burnTrees(x, z, 5.5); }
           else if (k === PK.BOLT_HV) {
             if (hit >= 0) {
@@ -792,7 +794,7 @@ export function createSim(seed = 7) {
     if (slow || (!HX[i] && !HZ[i])) { // pick the densest enemy cluster, biased to near ones
       if (MODE[i] === 0 || MODE[i] === 2) {
         let bs = 0; const n = coarse.n;
-        for (let c = 0; c < n * n; c++) { let e = 0; for (let q = 0; q < 4; q++) if (q !== TEAM[i]) e += dens[q][c]; if (!e) continue; const cx = (c % n + 0.5) * 12.5 - 200, cz = ((c / n | 0) + 0.5) * 12.5 - 200, s = Math.min(e, 14) / (40 + Math.hypot(cx - X[i], cz - Z[i])) * (0.7 + 0.6 * hash2(c, UID[i], tick >> 8)); if (s > bs) { bs = s; HX[i] = cx; HZ[i] = cz; } }
+        for (let c = 0; c < n * n; c++) { let e = 0; for (let q = 0; q < FACTION_MAX; q++) if (q !== TEAM[i]) e += dens[q][c]; if (!e) continue; const cx = (c % n + 0.5) * 12.5 - 200, cz = ((c / n | 0) + 0.5) * 12.5 - 200, s = Math.min(e, 14) / (40 + Math.hypot(cx - X[i], cz - Z[i])) * (0.7 + 0.6 * hash2(c, UID[i], tick >> 8)); if (s > bs) { bs = s; HX[i] = cx; HZ[i] = cz; } }
         let fo = -1; for (const o of flyers) if (TEAM[o] !== TEAM[i] && (bs === 0 || Math.hypot(X[o] - X[i], Z[o] - Z[i]) < 45)) fo = o;
         SQ[i] = fo; if (fo >= 0) { HX[i] = X[fo]; HZ[i] = Z[fo]; }
         else if (bs === 0 && !Number.isNaN(rallies[TEAM[i] * 2])) { HX[i] = rallies[TEAM[i] * 2]; HZ[i] = rallies[TEAM[i] * 2 + 1]; }
@@ -830,7 +832,7 @@ export function createSim(seed = 7) {
       let bs = 0, bestCell = -1;
       const n = coarse.n;
       for (let c = 0; c < n * n; c++) {
-        let e = 0; for (let q = 0; q < 4; q++) if (q !== TEAM[i]) e += dens[q][c];
+        let e = 0; for (let q = 0; q < FACTION_MAX; q++) if (q !== TEAM[i]) e += dens[q][c];
         if (!e) continue;
         const cx = (c % n + 0.5) * 12.5 - 200, cz = ((c / n | 0) + 0.5) * 12.5 - 200;
         const dist = Math.hypot(cx - X[i], cz - Z[i]);
@@ -1215,7 +1217,12 @@ export function createSim(seed = 7) {
     time += dt; tick++; stepEv = 0;
     if (costDirty && tick % 6 === 0) buildCost();
     grids();
-    if (fighting && tick % 4 === 0) flow((tick / 4) % 4);
+    if (fighting && tick % 4 === 0) {
+      for (let k = 0; k < FACTION_MAX; k++) {
+        const tm = (flowCursor++) % FACTION_MAX;
+        if (count[tm] > 0) { flow(tm); break; }
+      }
+    }
     wards = []; for (let i = 0; i < hi; i++) if (STATE[i] === ALIVE && TYPE[i] === T.WIZARD && WARD[i] > 0) wards.push(i);
     stepSquads(dt);
     for (let i = 0; i < hi; i++) {
@@ -1296,10 +1303,11 @@ export function createSim(seed = 7) {
     }
     return false;
   }
+  const flowActive = () => { for (let tm = 0; tm < FACTION_MAX; tm++) if (count[tm] > 0) flow(tm); };
   function paint(c) {
     const u = UNITS[c.type], g = u.gap * (c.type === T.LEGION ? 1 : 1) * (c.gap || 1), out = []; grids();
     const free1 = (x, z, r) => { const n = gather(x, z, r, 0, null); return n === 0; };
-    const put = (x, z) => { if (Math.abs(x) > LIMIT || Math.abs(z) > LIMIT) return; if (c.type !== T.DRAGON && (w.ground(x, z) < -1.0 || inLandmark(x, z, u.r))) return; if (w.treeNear(x, z, u.r + 0.3) >= 0 && u.r < 1.2) return; const i = spawn(c.type, c.team, x, z, c.yaw ?? (z > w.riverZ(x) ? Math.PI : 0), c.stroke); if (i >= 0) { out.push(i); if (fighting) { STUN[i] = 0.3; if (c.type === T.DRAGON && !UND[i]) { ALT[i] = 14; MODE[i] = 2; MT[i] = 1.0 + rnd() * 1.5; AMMO[i] = 2 + (UID[i] % 3); } emit(EV.RISE, X[i], Y[i], Z[i], c.type, c.team, 1); } } };
+    const put = (x, z) => { if (Math.abs(x) > LIMIT || Math.abs(z) > LIMIT) return; if (c.type !== T.DRAGON && (w.ground(x, z) < -1.0 || inLandmark(x, z, u.r))) return; if (w.treeNear(x, z, u.r + 0.3) >= 0 && u.r < 1.2) return; const i = spawn(c.type, c.team, x, z, c.yaw ?? (z > w.riverZ(x) ? Math.PI : 0), c.stroke); if (i >= 0) { out.push(i); if (fighting) { STUN[i] = 0.3; if (c.type === T.DRAGON && !UND[i]) { ALT[i] = 14; MODE[i] = 2; MT[i] = 1.0 + rnd() * 1.5; AMMO[i] = 2 + (UID[i] % 3); } emit(EV.RISE, X[i], Y[i], Z[i], c.type, TEAM[i], 1); } } };
     const rows = Math.ceil(c.r / (g * 0.87));
     const j0 = Math.floor((c.z - c.r) / (g * 0.87)), i0 = Math.floor((c.x - c.r) / g);
     for (let j = j0; j <= j0 + rows * 2 + 2; j++) for (let i = i0; i <= i0 + Math.ceil(c.r / g) * 2 + 2; i++) {
@@ -1310,7 +1318,7 @@ export function createSim(seed = 7) {
     if (!out.length && c.first && free1(c.x, c.z, u.gap * 0.45)) put(c.x, c.z);
     formSquads(out); for (const q of squads) if (q && q.stroke === c.stroke) q.t = 0;
     tally();
-    if (fighting && out.length) { if (costDirty) buildCost(); grids(); for (let tm = 0; tm < 4; tm++) if (count[tm] > 0) flow(tm); }
+    if (fighting && out.length) { if (costDirty) buildCost(); grids(); flowActive(); }
     return out.length;
   }
 
@@ -1327,7 +1335,7 @@ export function createSim(seed = 7) {
       const i = spawn(c.type, c.team, x, z, c.yaw ?? (z > w.riverZ(x) ? Math.PI : 0), c.stroke);
       if (i >= 0) {
         out.push(i);
-        if (fighting) { STUN[i] = 0.25; if (c.type === T.DRAGON && !UND[i]) { ALT[i] = 14; MODE[i] = 2; MT[i] = 1.0 + rnd() * 1.5; AMMO[i] = 2 + (UID[i] % 3); } emit(EV.RISE, X[i], Y[i], Z[i], c.type, c.team, 1); }
+        if (fighting) { STUN[i] = 0.25; if (c.type === T.DRAGON && !UND[i]) { ALT[i] = 14; MODE[i] = 2; MT[i] = 1.0 + rnd() * 1.5; AMMO[i] = 2 + (UID[i] % 3); } emit(EV.RISE, X[i], Y[i], Z[i], c.type, TEAM[i], 1); }
         return true;
       }
       return false;
@@ -1348,7 +1356,7 @@ export function createSim(seed = 7) {
     }
     if (out.length) {
       formSquads(out); for (const q of squads) if (q && q.stroke === c.stroke) q.t = 0; tally();
-      if (fighting) { if (costDirty) buildCost(); grids(); for (let tm = 0; tm < 4; tm++) if (count[tm] > 0) flow(tm); }
+      if (fighting) { if (costDirty) buildCost(); grids(); flowActive(); }
     }
     return out.length;
   }
@@ -1382,7 +1390,7 @@ export function createSim(seed = 7) {
           if (fighting) {
             STUN[i] = 0.25;
             if (c.type === T.DRAGON && !UND[i]) { ALT[i] = 14; MODE[i] = 2; MT[i] = 1.0 + rnd() * 1.5; AMMO[i] = 2 + (UID[i] % 3); }
-            emit(EV.RISE, X[i], Y[i], Z[i], c.type, c.team, 1);
+            emit(EV.RISE, X[i], Y[i], Z[i], c.type, TEAM[i], 1);
           }
         }
       }
@@ -1391,7 +1399,7 @@ export function createSim(seed = 7) {
       formSquads(out);
       for (const q of squads) if (q && q.stroke === c.stroke) { q.yaw = yaw; q.t = 0; }
       tally();
-      if (fighting) { if (costDirty) buildCost(); grids(); for (let tm = 0; tm < 4; tm++) if (count[tm] > 0) flow(tm); }
+      if (fighting) { if (costDirty) buildCost(); grids(); flowActive(); }
     }
     return out.length;
   }
@@ -1401,9 +1409,24 @@ export function createSim(seed = 7) {
       case 'paint': return paint(c);
       case 'drop': return drop(c);
       case 'line': return line(c);
+      case 'mode': {
+        const nextFfa = !!c.ffa;
+        if (ffa === nextFfa) break;
+        ffa = nextFfa;
+        rallies.fill(NaN);
+        for (let i = 0; i < hi; i++) {
+          if (STATE[i] !== ALIVE) continue;
+          TEAM[i] = ffa ? (UND[i] ? T.ZOMBIE : TYPE[i]) : ORIG_TEAM[i];
+          TGT[i] = -1;
+        }
+        for (const q of squads) if (q && q.m.length) { q.team = TEAM[q.m[0]]; q.foe = -1; q.t = 0; }
+        tally(); grids();
+        if (fighting) { if (costDirty) buildCost(); flowActive(); }
+        break;
+      }
       case 'rally': {
         const tm = c.team | 0;
-        if (tm < 0 || tm > 3) break;
+        if (tm < 0 || tm >= FACTION_MAX) break;
         if (c.clear || !Number.isFinite(c.x) || !Number.isFinite(c.z)) { rallies[tm * 2] = NaN; rallies[tm * 2 + 1] = NaN; }
         else { rallies[tm * 2] = clamp(c.x, -LIMIT, LIMIT); rallies[tm * 2 + 1] = clamp(c.z, -LIMIT, LIMIT); }
         break;
@@ -1412,13 +1435,14 @@ export function createSim(seed = 7) {
       case 'undo': for (let i = 0; i < hi; i++) if (STATE[i] === ALIVE && STROKE[i] === c.stroke) { release(i); alive--; } tally(); break;
       case 'edit': w.edit(c.e); costDirty = true; break;
       case 'fight':
-        if (!fighting) { saved = []; for (let i = 0; i < hi; i++) if (STATE[i] === ALIVE) saved.push([TYPE[i], TEAM[i], X[i], Z[i], YAW[i], STROKE[i]]); fighting = true; buildCost(); grids(); for (let t = 0; t < 4; t++) flow(t); for (let i = 0; i < hi; i++) if (STATE[i] === ALIVE && TYPE[i] === T.DRAGON && !UND[i]) { MODE[i] = 2; MT[i] = 1.5 + rnd() * 2; AMMO[i] = 2 + (UID[i] % 3); } }
+        if (!fighting) { saved = []; for (let i = 0; i < hi; i++) if (STATE[i] === ALIVE) saved.push([TYPE[i], TEAM[i], X[i], Z[i], YAW[i], STROKE[i]]); fighting = true; buildCost(); grids(); flowActive(); for (let i = 0; i < hi; i++) if (STATE[i] === ALIVE && TYPE[i] === T.DRAGON && !UND[i]) { MODE[i] = 2; MT[i] = 1.5 + rnd() * 2; AMMO[i] = 2 + (UID[i] % 3); } }
         break;
       case 'reset': { const s = saved || []; clearUnits(); for (const t of burned) w.treeOn[t] = 1; burned = []; w.restoreLandmarks(); costDirty = true; const ids = s.map((a) => spawn(a[0], a[1], a[2], a[3], a[4], a[5])).filter((i) => i >= 0); formSquads(ids); for (const q of squads) if (q) q.t = 0; tally(); grids(); break; }
       case 'clear': clearUnits(); saved = null; rallies.fill(NaN); for (const t of burned) w.treeOn[t] = 1; burned = []; w.restoreLandmarks(); costDirty = true; break;
       case 'world': clearUnits(); saved = null; rallies.fill(NaN); burned = []; w.generate(c.seed); w.restoreLandmarks(); costDirty = true; break;
       case 'load': {
         const wasFighting = fighting || !!c.fight;
+        if (typeof c.ffa === 'boolean') ffa = c.ffa;
         clearUnits();
         for (const t of burned) w.treeOn[t] = 1;
         burned = [];
@@ -1433,20 +1457,23 @@ export function createSim(seed = 7) {
           const rt = +row[0], rtm = +row[1], x = +row[2], z = +row[3];
           if (!Number.isFinite(rt) || !Number.isFinite(rtm) || !Number.isFinite(x) || !Number.isFinite(z)) continue;
           const type = rt | 0, team = rtm | 0;
-          if (type < 0 || type >= UNIT_COUNT || team < 0 || team >= 4) continue;
+          const maxTm = ffa ? FACTION_MAX : 4;
+          if (type < 0 || type >= UNIT_COUNT || team < 0 || team >= maxTm) continue;
           const yaw = Number.isFinite(+row[4]) ? +row[4] : (z > w.riverZ(x) ? Math.PI : 0);
-          const stroke = 1 + team;
+          const stroke = 1 + (ffa ? type : team);
           const i = spawn(type, team, x, z, yaw, stroke);
           if (i >= 0) {
             ids.push(i);
-            saved.push([type, team, X[i], Z[i], YAW[i], stroke]);
+            saved.push([type, TEAM[i], X[i], Z[i], YAW[i], stroke]);
           }
         }
         formSquads(ids);
         for (const q of squads) if (q) q.t = 0;
         if (Array.isArray(c.rallies)) {
-          if (c.rallies.length === 8 && (c.rallies[0] === null || c.rallies[0] === undefined || typeof c.rallies[0] === 'number')) {
-            for (let tm = 0; tm < 4; tm++) {
+          const flat = c.rallies.length === FACTION_MAX * 2 || (c.rallies.length === 8 && (c.rallies[0] === null || c.rallies[0] === undefined || typeof c.rallies[0] === 'number'));
+          if (flat) {
+            const nR = Math.min(FACTION_MAX, c.rallies.length >> 1);
+            for (let tm = 0; tm < nR; tm++) {
               const rx = c.rallies[tm * 2], rz = c.rallies[tm * 2 + 1];
               if (rx !== null && rx !== undefined && rz !== null && rz !== undefined && Number.isFinite(+rx) && Number.isFinite(+rz)) {
                 rallies[tm * 2] = clamp(+rx, -LIMIT, LIMIT);
@@ -1454,7 +1481,7 @@ export function createSim(seed = 7) {
               }
             }
           } else {
-            for (let tm = 0; tm < 4 && tm < c.rallies.length; tm++) {
+            for (let tm = 0; tm < FACTION_MAX && tm < c.rallies.length; tm++) {
               const r = c.rallies[tm];
               if (Array.isArray(r) && r.length >= 2 && Number.isFinite(+r[0]) && Number.isFinite(+r[1])) {
                 rallies[tm * 2] = clamp(+r[0], -LIMIT, LIMIT);
@@ -1469,13 +1496,13 @@ export function createSim(seed = 7) {
         if (wasFighting) {
           fighting = true;
           buildCost();
-          for (let tm = 0; tm < 4; tm++) if (count[tm] > 0) flow(tm);
+          flowActive();
           for (const i of ids) if (TYPE[i] === T.DRAGON && !UND[i]) { MODE[i] = 2; MT[i] = 1.5 + rnd() * 2; AMMO[i] = 2 + (UID[i] % 3); }
         }
         return ids.length;
       }
       case 'meteor': { const a = rnd() * 6.28; shoot(PK.METEOR, -1, c.x - Math.sin(a) * 60, w.ground(c.x, c.z) + 130, c.z - Math.cos(a) * 60, Math.sin(a) * 40, -86.7, Math.cos(a) * 40, 0); break; }
-      case 'bolt': { const y = w.ground(c.x, c.z); emit(EV.BOLT, c.x + 6, y + 75, c.z + 4, c.x, y, c.z, 1); grids(); emit(EV.BLAST, c.x, y, c.z, 3, 1); blast(c.x, y, c.z, 4.5, 190, -1, 9, 2, 7, 6, 1); break; }
+      case 'bolt': { const y = w.ground(c.x, c.z); emit(EV.BOLT, c.x + 6, y + 75, c.z + 4, c.x, y, c.z, 1); grids(); emit(EV.BLAST, c.x, y, c.z, 3, 1); blast(c.x, y, c.z, 4.5, 190, -1, NO_TEAM, 2, 7, 6, 1); break; }
     }
   }
 
@@ -1498,7 +1525,7 @@ export function createSim(seed = 7) {
   return {
     step, cmd, write, world: w, count, kills, byType, undead, killsByType, fireKills, blastKills, rallies,
     get events() { return ev; }, get eventCount() { return evN; }, clearEvents() { evN = 0; },
-    get hi() { return hi; }, get projectiles() { return pn; }, get time() { return time; }, get fighting() { return fighting; }, get alive() { return alive; },
+    get hi() { return hi; }, get projectiles() { return pn; }, get time() { return time; }, get fighting() { return fighting; }, get alive() { return alive; }, get ffa() { return ffa; },
     dbg: { X, Y, Z, VX, VY, VZ, PITCH, ROLL, WP, WR, AIR, TYPE, TEAM, STATE, HP, ALT, MODE, UND, GUARD, FLEET, CLUNG, CLN, SQ, BURN, BUFF, squads: () => squads },
   };
 }
