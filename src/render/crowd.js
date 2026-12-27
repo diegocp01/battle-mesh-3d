@@ -9,7 +9,7 @@ import {
 } from 'three/tsl';
 import { Kit, Pose } from './modelkit.js';
 import { MODELS } from './models/index.js';
-import { CLIP, CLIP_COUNT, TEAMS, UNITS } from '../shared/units.js';
+import { CLIP, CLIP_COUNT, PALETTE_COLORS, UNITS } from '../shared/units.js';
 
 export const FRAMES = 20, ROWS = FRAMES + 1, ISTRIDE = 16;
 const LOOPING = new Set([CLIP.IDLE, CLIP.WALK, CLIP.RUN, CLIP.GUARD, CLIP.ROOF, CLIP.AIR, CLIP.FLY]);
@@ -73,7 +73,7 @@ export class Crowd {
     mat.iridescenceIOR = 1.48;
     const iA = attribute('iA', 'vec4'), iB = attribute('iB', 'vec4'), iC = attribute('iC', 'vec4'), iD = attribute('iD', 'vec4');
     const aMat = attribute('aMat', 'vec4'), aCol = attribute('aCol', 'vec4'), aSkin = attribute('aSkin', 'vec4');
-    const tex = this.tex, teams = uniformArray(TEAMS.map((t) => new THREE.Color(t.color)), 'color');
+    const tex = this.tex, teams = uniformArray(PALETTE_COLORS.map((c) => new THREE.Color(c)), 'color');
 
     // ---- 2-bone smooth linear blend skinning + clip blending ----
     mat.positionNode = Fn(() => {

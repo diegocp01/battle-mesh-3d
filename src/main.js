@@ -6,7 +6,7 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
 import { World, HALF } from './shared/world.js';
-import { EV, FLAG, TEAMS, UNITS, T, USTRIDE } from './shared/units.js';
+import { EV, FACTION_MAX, FLAG, TEAMS, UNITS, T, USTRIDE, factionInfo } from './shared/units.js';
 import { clamp } from './shared/noise.js';
 import { Crowd } from './render/crowd.js';
 import { makePortraits } from './render/portraits.js';
@@ -88,7 +88,8 @@ async function boot() {
   await say('Painting portraits'); const portraits = await makePortraits(renderer, crowd, scene).catch((e) => { console.warn('portraits', e); return []; });
 
   // ---- tools & click-1 / hold-stream troop dropping (zoom-only camera, no drag) ----
-  const S = { tool: 'unit', type: T.LEGION, team: 0, r: 9, density: 3, edit: 'raise', stroke: 1, strokes: [], speed: 1 };
+  const S = { tool: 'unit', type: T.LEGION, team: 0, ffa: true, r: 9, density: 3, edit: 'raise', stroke: 1, strokes: [], speed: 1 };
+  const activeFaction = () => (S.ffa ? S.type : S.team);
   let en = 1, hover = null, down = null, hold = null, lastDab = null, levelH = 0, acc = 0, lineStart = null, lineEnd = null;
   let history = [], histT = 0, mapDirty = false;
   const { lineGroup, updateLinePreview } = makeLinePreview(scene, world);
@@ -105,7 +106,7 @@ async function boot() {
     for (let i = 0; i < 260; i++) { const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t, h = Math.max(world.ground(clamp(x, -HALF, HALF), clamp(z, -HALF, HALF)), -0.1); if (y < h) { let a = pt, b = t; for (let k = 0; k < 12; k++) { const m = (a + b) / 2; if (o.y + d.y * m < Math.max(world.ground(clamp(o.x + d.x * m, -HALF, HALF), clamp(o.z + d.z * m, -HALF, HALF)), -0.1)) b = m; else a = m; } return { x: o.x + d.x * b, z: o.z + d.z * b }; } pt = t; t += Math.max(0.25, (y - h) * 0.45); if (t > 1500) break; } return null;
   };
   const dropUnits = (x, z, n, r, exact, seq) => {
-    battle.cmd({ c: 'drop', x, z, r, type: S.type, team: S.team, gap: gapOf(), stroke: S.stroke, n, exact, seq });
+    battle.cmd({ c: 'drop', x, z, r, type: S.type, team: activeFaction(), gap: gapOf(), stroke: S.stroke, n, exact, seq });
   };
   const dab = (p, first) => {
     if (S.tool === 'erase') battle.cmd({ c: 'erase', x: p.x, z: p.z, r: S.r });
@@ -143,17 +144,18 @@ async function boot() {
       lineStart = p; lineEnd = p;
       updateLinePreview(lineStart, lineEnd, S, gapOf());
     } else if (S.tool === 'rally') {
-      const f = rallyFlags[S.team];
+      const fac = activeFaction(), info = factionInfo(fac, S.ffa), f = rallyFlags[fac];
       if (f.pos && Math.hypot(p.x - f.pos.x, p.z - f.pos.z) < 5) {
         f.pos = null; f.group.visible = false;
-        battle.cmd({ c: 'rally', team: S.team, clear: true });
-        ui.hint(`${TEAMS[S.team].name} rally banner removed.`, 3);
+        battle.cmd({ c: 'rally', team: fac, clear: true });
+        ui.hint(`${info.name} rally banner removed.`, 3);
       } else {
+        f.setColor(info.color);
         f.pos = { x: p.x, z: p.z };
         f.group.position.set(p.x, world.ground(p.x, p.z), p.z);
         f.group.visible = true;
-        battle.cmd({ c: 'rally', team: S.team, x: p.x, z: p.z });
-        ui.hint(`${TEAMS[S.team].name} rally banner planted. Click Rally again or Clear to remove.`, 3.5);
+        battle.cmd({ c: 'rally', team: fac, x: p.x, z: p.z });
+        ui.hint(`${info.name} rally banner planted. Click Rally again or Clear to remove.`, 3.5);
       }
     } else {
       stroke(p);
@@ -187,7 +189,7 @@ async function boot() {
           dropUnits(lineStart.x, lineStart.z, 1, Math.max(2, S.r), true, 0);
         } else {
           const rows = Math.max(1, Math.min(5, Math.round(S.r / 5)));
-          battle.cmd({ c: 'line', x0: lineStart.x, z0: lineStart.z, x1: lineEnd.x, z1: lineEnd.z, type: S.type, team: S.team, gap: gapOf(), stroke: S.stroke, rows });
+          battle.cmd({ c: 'line', x0: lineStart.x, z0: lineStart.z, x1: lineEnd.x, z1: lineEnd.z, type: S.type, team: activeFaction(), gap: gapOf(), stroke: S.stroke, rows });
         }
       }
       lineStart = lineEnd = null; lineGroup.visible = false;
@@ -224,28 +226,31 @@ async function boot() {
         units.push([type | 0, U[o + 7] | 0, Math.round(U[o] * 10) / 10, Math.round(U[o + 2] * 10) / 10, Math.round(U[o + 3] * 100) / 100]);
       }
     }
-    const rallies = [null, null, null, null];
+    const nFac = S.ffa ? FACTION_MAX : TEAMS.length;
+    const rallies = Array(nFac).fill(null);
     const sr = battle.stats?.rallies;
-    for (let tm = 0; tm < 4; tm++) {
+    for (let tm = 0; tm < nFac; tm++) {
       const fp = rallyFlags[tm]?.pos;
       const rx = fp ? fp.x : sr ? sr[tm * 2] : NaN;
       const rz = fp ? fp.z : sr ? sr[tm * 2 + 1] : NaN;
       if (Number.isFinite(rx) && Number.isFinite(rz)) rallies[tm] = [Math.round(rx * 10) / 10, Math.round(rz * 10) / 10];
     }
-    return { seed: world.seed, time: sky.name, units, rallies };
+    return { seed: world.seed, time: sky.name, ffa: S.ffa, units, rallies };
   };
-  const restoreRallies = (rallies) => {
+  const restoreRallies = (rallies, ffa = S.ffa) => {
     for (const f of rallyFlags) { f.pos = null; f.group.visible = false; }
     if (!rallies) return;
     const apply = (tm, x, z) => {
-      if (tm < 0 || tm > 3 || !Number.isFinite(x) || !Number.isFinite(z)) return;
+      if (tm < 0 || tm >= FACTION_MAX || !Number.isFinite(x) || !Number.isFinite(z)) return;
       const f = rallyFlags[tm];
+      f.setColor(factionInfo(tm, ffa).color);
       f.pos = { x, z };
       f.group.position.set(x, world.ground(x, z), z);
       f.group.visible = true;
     };
-    if (rallies.length === 8 && (rallies[0] === null || rallies[0] === undefined || typeof rallies[0] === 'number')) {
-      for (let tm = 0; tm < 4; tm++) apply(tm, rallies[tm * 2], rallies[tm * 2 + 1]);
+    if ((rallies.length === 8 || rallies.length === FACTION_MAX * 2) && (rallies[0] === null || rallies[0] === undefined || typeof rallies[0] === 'number')) {
+      const nR = Math.min(FACTION_MAX, rallies.length >> 1);
+      for (let tm = 0; tm < nR; tm++) apply(tm, rallies[tm * 2], rallies[tm * 2 + 1]);
     } else if (Array.isArray(rallies)) {
       for (let i = 0; i < rallies.length; i++) {
         const r = rallies[i];
@@ -262,6 +267,9 @@ async function boot() {
     if (!rec || !Array.isArray(rec.units)) return false;
     S.strokes.length = 0;
     resetEnv();
+    const nextFfa = !!rec.ffa;
+    S.ffa = nextFfa;
+    battle.cmd({ c: 'mode', ffa: nextFfa });
     if (rec.seed !== undefined && rec.seed !== world.seed) {
       world.generate(rec.seed);
       battle.cmd({ c: 'world', seed: rec.seed });
@@ -275,8 +283,8 @@ async function boot() {
     if (rec.time && ['Dawn', 'Noon', 'Dusk', 'Night'].includes(rec.time) && sky.name !== rec.time) {
       sky.set(rec.time, snap);
     }
-    battle.cmd({ c: 'load', units: rec.units, rallies: rec.rallies });
-    restoreRallies(rec.rallies);
+    battle.cmd({ c: 'load', units: rec.units, rallies: rec.rallies, ffa: nextFfa });
+    restoreRallies(rec.rallies, nextFfa);
     for (const f of rallyFlags) {
       if (f.pos) battle.cmd({ c: 'rally', team: f.idx, x: f.pos.x, z: f.pos.z });
     }
@@ -298,18 +306,29 @@ async function boot() {
   };
   const A = {
     live: true, engaged: false, won: false, start: performance.now(),
+    setMode(ffa, silent = false) {
+      const next = !!ffa;
+      if (S.ffa === next && battle.ffa === next) { ui.sync(); return; }
+      S.ffa = next;
+      clearRallies();
+      battle.cmd({ c: 'mode', ffa: next });
+      A.won = false; A.engaged = false; history = []; histT = 0; ui.seen = []; ui.banner('');
+      ui.sync();
+      if (!silent) ui.hint(next ? 'Free-for-All: each troop type fights every other troop type automatically.' : 'Teams mode: pick Red, Blue, Gold, or Purple (keys 1–4) for custom alliances.', 4.5);
+    },
     pause() { battle.paused = !battle.paused; audio.start(); ui.sync(); },
     speed(v) { S.speed = v; battle.speed = v; battle.paused = false; ui.sync(); },
     reset() { battle.cmd({ c: 'reset' }); battle.cmd({ c: 'fight' }); A.live = true; A.won = false; A.engaged = false; A.start = performance.now(); resetEnv(); battle.paused = false; ui.hint('Armies restored — battle is live!', 3); ui.sync(); },
     clear() { battle.cmd({ c: 'clear' }); battle.cmd({ c: 'fight' }); A.live = true; A.won = false; A.engaged = false; A.start = performance.now(); S.strokes.length = 0; resetEnv(); battle.paused = false; ui.sync(); },
     undo, sound: () => audio.toggle(), quality(i) { i < 0 ? (auto = true) : applyQuality(i, true); ui.sync(); },
-    scenario(s, snap) { battle.cmd({ c: 'clear' }); S.strokes.length = 0; resetEnv(); for (const [type, team, x, d, r, gap] of s.army) { S.stroke++; battle.cmd({ c: 'paint', type, team, x, z: world.riverZ(x) + d, r, gap, stroke: S.stroke, first: true }); } battle.cmd({ c: 'fight' }); A.live = true; A.won = false; A.engaged = false; A.start = performance.now(); battle.paused = false; if (sky.name !== s.time) sky.set(s.time, snap); const c = { ...s.cam, z: s.cam.z + world.riverZ(s.cam.x) }; rig.soft = 2.4; setTimeout(() => { rig.soft = 9; }, 2600); if (innerWidth < innerHeight) c.dist *= 1.32; rig.set(c, snap); ui.sync(); },
-    newWorld() { const sd = (Math.random() * 1e6) | 0; battle.cmd({ c: 'clear' }); S.strokes.length = 0; resetEnv(); world.generate(sd); battle.cmd({ c: 'world', seed: sd }); battle.cmd({ c: 'fight' }); A.live = true; A.won = false; A.engaged = false; A.start = performance.now(); battle.paused = false; terrain.rebuild(); terrain.roadsChanged?.(); props.burn.clear(); props.buildBridge(); props.buildLandmarks?.(); props.restoreLandmarks?.(); props.dirty = true; overlays?.rebuildMap?.(); ui.hint('New valley, seed ' + sd + '. Click or hold to drop opposing armies!', 4); ui.sync(); },
+    scenario(s, snap) { S.ffa = false; battle.cmd({ c: 'mode', ffa: false }); battle.cmd({ c: 'clear' }); S.strokes.length = 0; resetEnv(); for (const [type, team, x, d, r, gap] of s.army) { S.stroke++; battle.cmd({ c: 'paint', type, team, x, z: world.riverZ(x) + d, r, gap, stroke: S.stroke, first: true }); } battle.cmd({ c: 'fight' }); A.live = true; A.won = false; A.engaged = false; A.start = performance.now(); battle.paused = false; if (sky.name !== s.time) sky.set(s.time, snap); const c = { ...s.cam, z: s.cam.z + world.riverZ(s.cam.x) }; rig.soft = 2.4; setTimeout(() => { rig.soft = 9; }, 2600); if (innerWidth < innerHeight) c.dist *= 1.32; rig.set(c, snap); ui.sync(); },
+    newWorld() { const sd = (Math.random() * 1e6) | 0; battle.cmd({ c: 'clear' }); S.strokes.length = 0; resetEnv(); world.generate(sd); battle.cmd({ c: 'world', seed: sd }); battle.cmd({ c: 'mode', ffa: S.ffa }); battle.cmd({ c: 'fight' }); A.live = true; A.won = false; A.engaged = false; A.start = performance.now(); battle.paused = false; terrain.rebuild(); terrain.roadsChanged?.(); props.burn.clear(); props.buildBridge(); props.buildLandmarks?.(); props.restoreLandmarks?.(); props.dirty = true; overlays?.rebuildMap?.(); ui.hint('New valley, seed ' + sd + '. Click or hold to drop troops!', 4); ui.sync(); },
     listSaves: () => listSaves(),
     saveBattle() {
       const snap = snapshotBattle();
-      const c = battle.stats.count || [0, 0, 0, 0], total = c[0] + c[1] + c[2] + c[3];
-      const active = TEAMS.filter((_, i) => c[i] > 0).map((tm) => tm.name);
+      const c = battle.stats.count || [], nFac = S.ffa ? FACTION_MAX : TEAMS.length;
+      let total = 0; const active = [];
+      for (let i = 0; i < nFac; i++) { const n = c[i] || 0; total += n; if (n > 0) active.push(factionInfo(i, S.ffa).name); }
       const label = active.length >= 2
         ? `${active.slice(0, 2).join(' vs ')}${active.length > 2 ? ` +${active.length - 2}` : ''} (${total.toLocaleString()})`
         : total > 0 ? `${active[0] || 'Battle'} (${total.toLocaleString()})` : `Valley seed ${world.seed}`;
@@ -375,7 +394,7 @@ async function boot() {
   addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return; const k = e.key.toLowerCase(); if (e.ctrlKey || e.metaKey) { if (k === 'z') { e.preventDefault(); undo(); } return; }
     if (e.repeat) { if (k === '[' || k === ']') ui.brush(k === '[' ? -1 : 1); return; }
-    if (k === ' ') { e.preventDefault(); if (document.activeElement?.tagName === 'BUTTON') document.activeElement.blur(); A.pause(); } else if (k === '[' || k === ']') ui.brush(k === '[' ? -1 : 1); else if (k >= '1' && k <= '4') { S.team = +k - 1; ui.sync(); } else if (k === 'l') ui.pick('line'); else if (k === 'r') ui.pick('rally'); else if (k === 'x') ui.pick('erase'); else if (k === 'u') uiEl.classList.toggle('off'); else if (k === 'escape') { ui.closeMenus(); uiEl.classList.remove('off'); } else if (k === 'backspace') A.reset(); else if (k === ',' || k === '.') { const L = [0.1, 0.4, 1, 2, 4], i = clamp(L.indexOf(S.speed) + (k === '.' ? 1 : -1), 0, 4); A.speed(L[i]); }
+    if (k === ' ') { e.preventDefault(); if (document.activeElement?.tagName === 'BUTTON') document.activeElement.blur(); A.pause(); } else if (k === '[' || k === ']') ui.brush(k === '[' ? -1 : 1); else if (k >= '1' && k <= '4') { if (S.ffa) A.setMode(false, true); S.team = +k - 1; ui.sync(); } else if (k === 'l') ui.pick('line'); else if (k === 'r') ui.pick('rally'); else if (k === 'x') ui.pick('erase'); else if (k === 'u') uiEl.classList.toggle('off'); else if (k === 'escape') { ui.closeMenus(); uiEl.classList.remove('off'); } else if (k === 'backspace') A.reset(); else if (k === ',' || k === '.') { const L = [0.1, 0.4, 1, 2, 4], i = clamp(L.indexOf(S.speed) + (k === '.' ? 1 : -1), 0, 4); A.speed(L[i]); }
   });
 
   let loadedFromHash = false;
@@ -392,6 +411,8 @@ async function boot() {
     if (params.has('s')) {
       A.scenario(SCENARIOS[+params.get('s')] || SCENARIOS[0], true);
     } else {
+      S.ffa = true;
+      battle.cmd({ c: 'mode', ffa: true });
       A.clear();
       const baseCam = SCENARIOS[0].cam;
       const c = { ...baseCam, z: baseCam.z + world.riverZ(baseCam.x) };
@@ -440,23 +461,29 @@ async function boot() {
       : Math.max(0.9, UNITS[S.type].r * 2.1);
     const ringR = S.tool === 'unit' || S.tool === 'line' ? unitMarkerR : S.tool === 'rally' ? 3.2 : S.tool === 'land' && S.edit === 'meteor' ? 12 : S.tool === 'land' && S.edit === 'bolt' ? 4 : S.r;
     terrain.brush.value.set(hv?.x || 0, hv?.z || 0, ringR, show ? 1 : 0);
-    const nearRally = S.tool === 'rally' && hv && rallyFlags[S.team].pos && Math.hypot(hv.x - rallyFlags[S.team].pos.x, hv.z - rallyFlags[S.team].pos.z) < 5;
-    terrain.brushCol.value.set(nearRally ? '#fff3d6' : S.tool === 'unit' || S.tool === 'line' || S.tool === 'rally' ? TEAMS[S.team].color : S.tool === 'erase' ? '#ff5a48' : '#fff3d6');
+    const curFac = activeFaction();
+    const nearRally = S.tool === 'rally' && hv && rallyFlags[curFac].pos && Math.hypot(hv.x - rallyFlags[curFac].pos.x, hv.z - rallyFlags[curFac].pos.z) < 5;
+    terrain.brushCol.value.set(nearRally ? '#fff3d6' : S.tool === 'unit' || S.tool === 'line' || S.tool === 'rally' ? factionInfo(curFac, S.ffa).color : S.tool === 'erase' ? '#ff5a48' : '#fff3d6');
     overlays?.tick?.(hv, uiEl.classList.contains('off'));
+    const snapCounts = () => {
+      const c = battle.stats.count, nFac = battle.ffa ? FACTION_MAX : TEAMS.length, arr = new Array(nFac);
+      for (let i = 0; i < nFac; i++) arr[i] = c[i] || 0;
+      return arr;
+    };
     if (A.live && !battle.paused && A.engaged && !A.won) {
       histT += dt;
       if (histT >= 0.8) {
         histT = 0;
-        const c = battle.stats.count;
-        history.push({ t: battle.time, c: [c[0], c[1], c[2], c[3]] });
+        history.push({ t: battle.time, c: snapCounts() });
         if (history.length > 120) history = history.filter((_, i) => i % 2 === 0);
       }
     }
     uiT += dt; if (uiT > 0.12) {
       uiT = 0; ui.tick();
-      const c = battle.stats.count, liv = [0, 1, 2, 3].filter((i) => c[i] > 0);
+      const c = battle.stats.count, nFac = battle.ffa ? FACTION_MAX : TEAMS.length, liv = [];
+      for (let i = 0; i < nFac; i++) if ((c[i] || 0) > 0) liv.push(i);
       if (liv.length >= 2) {
-        if (!A.engaged) { A.engaged = true; A.start = performance.now(); history = [{ t: battle.time, c: [c[0], c[1], c[2], c[3]] }]; histT = 0; }
+        if (!A.engaged) { A.engaged = true; A.start = performance.now(); history = [{ t: battle.time, c: snapCounts() }]; histT = 0; }
         if (A.won) { A.won = false; ui.banner(''); }
         armT = 0;
       } else if (A.live && battle.fighting && A.engaged && !A.won && liv.length <= 1) {
@@ -464,12 +491,13 @@ async function boot() {
         if (armT > 1.1) {
           A.won = true; armT = 0; const w = liv[0];
           const secs = Math.max(1, Math.round((performance.now() - A.start) / 1000));
-          history.push({ t: battle.time, c: [c[0], c[1], c[2], c[3]] });
+          history.push({ t: battle.time, c: snapCounts() });
           audio.victory?.();
+          const wName = w === undefined ? '' : factionInfo(w, battle.ffa).name;
           ui.banner(
-            w === undefined ? 'Nobody is left' : (battle.stats.undead[w] > c[w] * 0.5 ? 'The undead inherit the valley' : TEAMS[w].name + ' holds the field'),
+            w === undefined ? 'Nobody is left' : (battle.stats.undead[w] > c[w] * 0.5 && !(battle.ffa && w === T.ZOMBIE) ? 'The undead inherit the valley' : wName + (battle.ffa ? ' hold the field' : ' holds the field')),
             w === undefined ? `Mutual annihilation after ${formatDuration(secs)}` : `${c[w].toLocaleString()} still standing after ${formatDuration(secs)}`,
-            buildSummaryHtml(battle.stats, ui.seen, w, secs, history)
+            buildSummaryHtml(battle.stats, ui.seen, w, secs, history, battle.ffa)
           );
           if (S.speed < 1) A.speed(1);
         }
@@ -482,20 +510,21 @@ async function boot() {
   };
   window.BM = { S, A, battle, rig, sky, world, crowd, renderer, ui, overlays, terrain, props, fx, get cpu() { return cpu; }, get ema() { return ema; }, backend, get level() { return level; }, frame, frames: () => frames, ground };
   const startEmpty = !loadedFromHash && !params.has('s');
-  await say('Lighting the sky'); renderer.setAnimationLoop(frame); const wait = () => (frames > 4 && battle.cur ? ($('#boot').classList.add('gone'), setTimeout(() => $('#boot')?.remove(), 1300), ui.hint(startEmpty ? 'Empty valley — click to drop 1 unit, hold to stream troops, or pick a preset in Battles.' : 'Click to drop 1 unit, hold to stream troops, L for battle line, R for rally banner.', 5), window.READY = true) : setTimeout(wait, 50)); wait();
+  await say('Lighting the sky'); renderer.setAnimationLoop(frame); const wait = () => (frames > 4 && battle.cur ? ($('#boot').classList.add('gone'), setTimeout(() => $('#boot')?.remove(), 1300), ui.hint(startEmpty ? 'Free-for-All — drop any troops and different types fight automatically! Toggle Teams for colored alliances.' : 'Click to drop 1 unit, hold to stream troops, L for battle line, R for rally banner.', 6), window.READY = true) : setTimeout(wait, 50)); wait();
 }
 
 function formatDuration(secs) {
   return secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`;
 }
 
-function buildSummaryHtml(st, seen, winner, secs, history) {
-  const c = st.count || [0, 0, 0, 0], kills = st.kills || [0, 0, 0, 0], kbt = st.killsByType;
+function buildSummaryHtml(st, seen, winner, secs, history, ffa = false) {
+  const nFac = ffa ? FACTION_MAX : TEAMS.length;
+  const c = st.count || [], kills = st.kills || [], kbt = st.killsByType;
   const sum = (v) => (typeof v === 'number' ? v : v ? [...v].reduce((a, b) => a + b, 0) : 0);
   let mvpIdx = -1, mvpTeam = -1, mvpKills = 0;
   if (kbt) {
-    if (kbt.length >= 4 * UNITS.length) {
-      for (let f = 0; f < 4; f++) for (let t = 0; t < UNITS.length; t++) {
+    if (kbt.length >= nFac * UNITS.length) {
+      for (let f = 0; f < nFac; f++) for (let t = 0; t < UNITS.length; t++) {
         const k = kbt[f * UNITS.length + t] || 0;
         if (k > mvpKills) { mvpKills = k; mvpIdx = t; mvpTeam = f; }
       }
@@ -503,11 +532,16 @@ function buildSummaryHtml(st, seen, winner, secs, history) {
       for (let t = 0; t < UNITS.length; t++) if ((kbt[t] || 0) > mvpKills) { mvpKills = kbt[t]; mvpIdx = t; }
     }
   }
-  const mvpLabel = mvpIdx >= 0 ? `${mvpTeam >= 0 ? TEAMS[mvpTeam].name + ' ' : ''}${UNITS[mvpIdx].plural} (${mvpKills.toLocaleString()})` : '—';
-  const survivors = winner !== undefined ? c[winner].toLocaleString() : '0';
-  const facs = [0, 1, 2, 3].filter((i) => kills[i] > 0 || c[i] > 0 || seen?.[i]);
-  const facHtml = facs.map((i) => `<span class="sum-fac" style="--c:${TEAMS[i].color}"><i></i>${TEAMS[i].name}: <b>${(kills[i] || 0).toLocaleString()}</b></span>`).join('');
-  const sparkHtml = typeof renderSparklineSvg === 'function' ? renderSparklineSvg(history || []) : '';
+  const mvpLabel = mvpIdx >= 0
+    ? (ffa
+      ? `${mvpTeam >= 0 && mvpTeam !== mvpIdx ? `${factionInfo(mvpTeam, true).name} ` : ''}${UNITS[mvpIdx].plural} (${mvpKills.toLocaleString()})`
+      : `${mvpTeam >= 0 ? TEAMS[mvpTeam].name + ' ' : ''}${UNITS[mvpIdx].plural} (${mvpKills.toLocaleString()})`)
+    : '—';
+  const survivors = winner !== undefined ? (c[winner] || 0).toLocaleString() : '0';
+  const facs = [];
+  for (let i = 0; i < nFac; i++) if ((kills[i] || 0) > 0 || (c[i] || 0) > 0 || seen?.[i]) facs.push(i);
+  const facHtml = facs.map((i) => { const info = factionInfo(i, ffa); return `<span class="sum-fac" style="--c:${info.color}"><i></i>${info.name}: <b>${(kills[i] || 0).toLocaleString()}</b></span>`; }).join('');
+  const sparkHtml = typeof renderSparklineSvg === 'function' ? renderSparklineSvg(history || [], ffa) : '';
   const fireKills = sum(st.fireKills).toLocaleString(), blastKills = sum(st.blastKills).toLocaleString();
   return `<div class="sum-grid">
     <div class="sum-stat"><label>Duration</label><strong>${formatDuration(secs)}</strong></div>
@@ -564,7 +598,7 @@ function makeLinePreview(scene, world) {
     const nx = -dz / len, nz = dx / len;
     const rows = Math.max(1, Math.min(5, Math.round(S.r / 5)));
     const halfW = clamp(rows * UNITS[S.type].gap * gapMul * 0.5, 0.75, 14);
-    band.mat.color.set(TEAMS[S.team].color);
+    band.mat.color.set(factionInfo(S.ffa ? S.type : S.team, S.ffa).color);
     fillStrip(band, a, dx, dz, nx, nz, halfW, 0.22);
     fillStrip(spine, a, dx, dz, nx, nz, 0.26, 0.28);
     lineGroup.visible = true;
@@ -584,9 +618,10 @@ function makeRallyFlags(scene) {
   const ironMat = new THREE.MeshStandardMaterial({ color: '#4c4640', roughness: 0.46, metalness: 0.72 });
   const goldMat = new THREE.MeshStandardMaterial({ color: '#e8bc52', roughness: 0.28, metalness: 0.88 });
 
-  return TEAMS.map((team, idx) => {
+  const goldCol = new THREE.Color('#f4cb61');
+  return Array.from({ length: FACTION_MAX }, (_, idx) => {
     const group = new THREE.Group();
-    group.name = `rallyFlag_${team.key}`;
+    group.name = `rallyFlag_${idx}`;
     group.visible = false;
 
     const base = new THREE.Mesh(baseGeo, ironMat); base.position.y = -0.05;
@@ -598,7 +633,7 @@ function makeRallyFlags(scene) {
     const clothGeo = new THREE.PlaneGeometry(3.2, 1.55, 14, 4);
     const pos = clothGeo.attributes.position, uvA = clothGeo.attributes.uv;
     const colors = new Float32Array(pos.count * 3);
-    const teamCol = new THREE.Color(team.color), goldCol = new THREE.Color('#f4cb61');
+    const trimMask = new Uint8Array(pos.count);
     for (let i = 0; i < pos.count; i++) {
       const u = uvA.getX(i), v = uvA.getY(i);
       let x = pos.getX(i) + 1.66;
@@ -608,24 +643,36 @@ function makeRallyFlags(scene) {
         x -= notch * ((u - 0.76) / 0.24) * 0.62;
       }
       pos.setXYZ(i, x, y, 0);
-      const isTrim = Math.abs(v - 0.5) > 0.36 || u < 0.08;
-      const c = isTrim ? goldCol : teamCol;
-      colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+      trimMask[i] = (Math.abs(v - 0.5) > 0.36 || u < 0.08) ? 1 : 0;
     }
-    clothGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const colorAttr = new THREE.BufferAttribute(colors, 3);
+    clothGeo.setAttribute('color', colorAttr);
     clothGeo.computeVertexNormals();
     const clothBase = new Float32Array(pos.array);
-    const clothMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.52, metalness: 0.14, emissive: teamCol, emissiveIntensity: 0.24, side: THREE.DoubleSide });
+    const initCol = new THREE.Color((UNITS[idx] || TEAMS[0]).color);
+    const clothMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.52, metalness: 0.14, emissive: initCol.clone(), emissiveIntensity: 0.24, side: THREE.DoubleSide });
     const cloth = new THREE.Mesh(clothGeo, clothMat);
     cloth.castShadow = true;
 
-    const ringMat = new THREE.MeshBasicMaterial({ color: team.color, transparent: true, opacity: 0.68, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const ringMat = new THREE.MeshBasicMaterial({ color: initCol.clone(), transparent: true, opacity: 0.68, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     const ring = new THREE.Mesh(ringGeo, ringMat);
     ring.position.y = 0.14;
 
+    const setColor = (hex) => {
+      const tc = new THREE.Color(hex);
+      for (let i = 0; i < pos.count; i++) {
+        const c = trimMask[i] ? goldCol : tc;
+        colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+      }
+      colorAttr.needsUpdate = true;
+      clothMat.emissive.copy(tc);
+      ringMat.color.copy(tc);
+    };
+    setColor(initCol);
+
     group.add(base, pole, collar, tip, bar, cloth, ring);
     scene.add(group);
-    return { group, cloth, clothBase, idx, pos: null };
+    return { group, cloth, clothBase, idx, pos: null, setColor };
   });
 }
 

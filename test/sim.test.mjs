@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fight, field, createSim, T, UNITS } from './helpers.mjs';
-import { USTRIDE, PSTRIDE, ESTRIDE, MAX_UNITS, UNIT_COUNT, EV, PK, FLAG, hpPctOf } from '../src/shared/units.js';
+import { USTRIDE, PSTRIDE, ESTRIDE, MAX_UNITS, UNIT_COUNT, FACTION_MAX, EV, PK, FLAG, hpPctOf } from '../src/shared/units.js';
+import { encodeBattleHash, decodeBattleHash } from '../src/storage.js';
 
 test('zombies convert the living, dragons included', () => {
   const r = fight(T.ZOMBIE, 200, T.ARCHER, 60, 120); assert.ok(r.undead[0] > 0);
@@ -92,8 +93,8 @@ test('catapult fires flaming pitch pots, ballista fires piercing bolts, and stan
   s.cmd({ c: 'paint', x: -12, z: -35, r: 4.5, type: T.LEGION, team: 0, gap: 1, stroke: 4, first: true });
   s.cmd({ c: 'paint', x: 0, z: 15, r: 6, type: T.LEGION, team: 1, gap: 1, stroke: 5, first: true });
   s.cmd({ c: 'drop', x: 10, z: 15, type: T.ELEPHANT, team: 1, gap: 1, stroke: 6, n: 1, r: 6, exact: true, seq: 0 });
-  assert.equal(s.byType.length, 4 * UNIT_COUNT);
-  assert.equal(s.killsByType.length, 4 * UNIT_COUNT);
+  assert.equal(s.byType.length, FACTION_MAX * UNIT_COUNT);
+  assert.equal(s.killsByType.length, FACTION_MAX * UNIT_COUNT);
   s.cmd({ c: 'fight' });
   let sawPitch = false, sawBolt = false, sawBuff = false, sawBlast = false;
   for (let t = 0; t < 30 * 12; t++) {
@@ -301,4 +302,73 @@ test('meteor and catapult blasts damage & collapse landmarks, reset restores the
     s.clearEvents();
   }
   assert.ok(s.kills[0] + s.kills[1] > 0, 'expected live-loaded units to immediately engage and draw blood');
+});
+
+test('free-for-all mode treats each troop type as its own faction, keeps same species allied, converts undead to zombies, and round-trips URL hashes', () => {
+  const s = createSim(7);
+  s.cmd({ c: 'mode', ffa: true });
+  assert.equal(s.ffa, true);
+  s.cmd({ c: 'fight' });
+
+  // Same species stay allied: dropping only Gorillas results in 0 casualties
+  s.cmd({ c: 'drop', type: T.GORILLA, team: 0, x: -6, z: 0, n: 4, r: 6, stroke: 1 });
+  s.cmd({ c: 'drop', type: T.GORILLA, team: 0, x: 6, z: 0, n: 4, r: 6, stroke: 2 });
+  assert.equal(s.count[T.GORILLA], 8);
+  for (let t = 0; t < 30 * 5; t++) { s.step(); s.clearEvents(); }
+  assert.equal(s.count[T.GORILLA], 8, 'expected gorillas to stay allied with gorillas');
+  assert.equal(s.kills[T.GORILLA], 0);
+
+  // Drop Romans, Zombies, and Giant Ants all with team: 0 — in FFA each type fights all other types immediately
+  s.cmd({ c: 'drop', type: T.LEGION, team: 0, x: 0, z: 12, n: 24, r: 8, stroke: 3 });
+  s.cmd({ c: 'drop', type: T.ZOMBIE, team: 0, x: 0, z: -12, n: 30, r: 8, stroke: 4 });
+  s.cmd({ c: 'drop', type: T.ANT, team: 0, x: 14, z: 4, n: 24, r: 7, stroke: 5 });
+  assert.ok(s.count[T.LEGION] > 0 && s.count[T.ZOMBIE] > 0 && s.count[T.ANT] > 0);
+
+  const U = new Float32Array(MAX_UNITS * USTRIDE), P = new Float32Array(5000 * PSTRIDE);
+  for (let t = 0; t < 30 * 24; t++) {
+    s.step();
+    if (t % 30 === 0) {
+      s.write(U, P);
+      for (let q = 0; q < s.hi * USTRIDE; q++) assert.ok(!Number.isNaN(U[q]), `NaN in FFA snapshot field ${q % USTRIDE}`);
+    }
+    s.clearEvents();
+  }
+  const totalKills = s.kills[T.GORILLA] + s.kills[T.LEGION] + s.kills[T.ZOMBIE] + s.kills[T.ANT];
+  assert.ok(totalKills >= 10, `expected fierce multi-species FFA combat, got ${totalKills} kills`);
+
+  // Meteor blast (NO_TEAM = 255) must still damage Zombies (faction 9 = T.ZOMBIE)
+  s.cmd({ c: 'clear' });
+  s.cmd({ c: 'mode', ffa: true });
+  s.cmd({ c: 'fight' });
+  s.cmd({ c: 'drop', type: T.ZOMBIE, team: 0, x: 0, z: 0, n: 20, r: 5, stroke: 10 });
+  const zBefore = s.count[T.ZOMBIE];
+  s.cmd({ c: 'meteor', x: 0, z: 0 });
+  for (let t = 0; t < 30 * 5; t++) { s.step(); s.clearEvents(); }
+  assert.ok(s.count[T.ZOMBIE] < zBefore, 'expected meteor to hurt zombies (faction 9) in FFA mode');
+
+  // Shareable hash preserves ffa flag and species faction indices > 3
+  const hash = encodeBattleHash({
+    seed: 19,
+    time: 'Noon',
+    ffa: true,
+    rallies: Array.from({ length: UNIT_COUNT }, (_, i) => (i === T.GORILLA ? [12.5, -8.5] : null)),
+    units: [[T.GORILLA, T.GORILLA, -4, 3, 0.5], [T.ZOMBIE, T.ZOMBIE, 6, -2, -1.2], [T.DRAGON, T.DRAGON, 10, 10, 0]],
+  });
+  const dec = decodeBattleHash(hash);
+  assert.ok(dec, 'expected FFA battle hash to decode');
+  assert.equal(dec.ffa, true);
+  assert.deepEqual(dec.rallies[T.GORILLA], [12.5, -8.5]);
+  assert.equal(dec.units.length, 3);
+  assert.equal(dec.units[0][1], T.GORILLA);
+  assert.equal(dec.units[1][1], T.ZOMBIE);
+  assert.equal(dec.units[2][1], T.DRAGON);
+
+  // Switching to Teams mode maps units cleanly into colored teams 0..3
+  s.cmd({ c: 'load', ffa: true, fight: true, units: dec.units });
+  assert.equal(s.ffa, true);
+  s.cmd({ c: 'mode', ffa: false });
+  assert.equal(s.ffa, false);
+  for (let i = 0; i < s.hi; i++) {
+    if (s.dbg.STATE[i] === 1) assert.ok(s.dbg.TEAM[i] >= 0 && s.dbg.TEAM[i] < 4, 'expected Teams mode team in 0..3');
+  }
 });
